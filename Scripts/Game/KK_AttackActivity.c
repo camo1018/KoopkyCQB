@@ -88,11 +88,15 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref map<AIAgent, vector> m_mContactWall = new map<AIAgent, vector>();
 	protected ref map<AIAgent, float> m_mContactOrder = new map<AIAgent, float>();
 	protected ref set<AIAgent> m_WasContact = new set<AIAgent>();
+	protected ref set<AIAgent> m_CoverRotating = new set<AIAgent>();
 	protected ref map<AIAgent, float> m_mRegroupAt = new map<AIAgent, float>();
 	protected ref map<AIAgent, float> m_mCoverHold = new map<AIAgent, float>();
 	// When this man's contact started, if he is the one who returns fire.
 	// The rest of the pair do not get a stamp and go straight to cover.
 	protected ref map<AIAgent, float> m_mReturnFireSince = new map<AIAgent, float>();
+	// Already left one cover for the next. A close enemy does not plant him again.
+	// Who is standing because a crouch at this spot obstructed the weapon.
+	protected ref set<AIAgent> m_BarrelStand = new set<AIAgent>();
 	protected bool m_bSkipCover;
 	protected vector m_vSkipCover;
 	protected bool m_bCoverFought;
@@ -126,15 +130,18 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected AIAgent m_MedicPatient;
 	protected float m_fMedicOrderAt;
 	protected bool m_bMedicHeld;
+	protected ref array<ref Shape> m_aThoughtShapes = {};
 
 	protected static const float STEP_REACH = 4;
 	// Close enough to the cover spot to plant. Looser than this and he
 	// stops short of the wall and stands in the open.
 	protected static const float COVER_REACH = 1.25;
+	// Once he has planted, a crouch or a bump inside this does not send him again.
+	protected static const float COVER_STICK = 2.75;
 	// How long the designated man shoots in the open before he runs for cover.
 	protected static const float RETURN_FIRE_MS = 1200;
 	// Inside this, cover loses. He has to shoot.
-	protected static const float CLOSE_THREAT = 12;
+	protected static const float CLOSE_THREAT = 9;
 	// Men at the point stand this far apart. Closer than this and the
 	// squad stacks on one corner.
 	// After the last target drops, keep the attack in charge this long
@@ -239,6 +246,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			else if (now - m_fEmptySince >= EMPTY_MS)
 				AbortAttack("no soldiers");
 
+			DrawAttackDebug();
 			return GetPriority();
 		}
 
@@ -289,6 +297,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 					return 0;
 				}
 
+				DrawAttackDebug();
 				return GetPriority();
 			}
 		}
@@ -311,6 +320,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (holdAtPoint && pushFinished)
 		{
 			m_bAtPoint = true;
+			DrawAttackDebug();
 			return GetPriority();
 		}
 
@@ -321,7 +331,134 @@ class KK_AttackActivity : SCR_AIActivityBase
 		else
 			UpdateAdvance(now);
 
+		DrawAttackDebug();
 		return GetPriority();
+	}
+
+	// One line over each soldier: the pace, his pair, whether this bound
+	// is his, and the reason his feet are doing what they are doing. A
+	// line runs from him to the step he is closing on. The attack debug
+	// checkbox on the game mode owns it.
+	protected void DrawAttackDebug()
+	{
+		if (!m_aThoughtShapes)
+			m_aThoughtShapes = new array<ref Shape>();
+		m_aThoughtShapes.Clear();
+
+		if (!KK_GarrisonHold.AttackDebugEnabled())
+			return;
+
+		BaseWorld world = GetGame().GetWorld();
+		if (!world)
+			return;
+
+		foreach (KK_AttackPair pair : m_aPairs)
+		{
+			if (!pair)
+				continue;
+
+			foreach (AIAgent agent : pair.m_aAgents)
+			{
+				if (!agent)
+					continue;
+
+				IEntity body = agent.GetControlledEntity();
+				if (!body)
+					continue;
+
+				vector head = body.GetOrigin();
+				head[1] = head[1] + 2.05;
+
+				int color = 0xFFFFFF40;
+				if (IsLeapfrog() && pair.m_iIndex == m_iRunner)
+					color = 0xFF40C0FF;
+				else if (IsLeapfrog())
+					color = 0xFF40FF80;
+
+				DebugTextWorldSpace.Create(
+					world,
+					ThoughtLine(agent, pair),
+					DebugTextFlags.FACE_CAMERA | DebugTextFlags.ONCE | DebugTextFlags.CENTER,
+					head[0],
+					head[1],
+					head[2],
+					14,
+					color,
+					0xAA000000
+				);
+
+				KK_AttackMover mover = MoverFor(agent);
+				if (!mover.m_bHasGoal)
+					continue;
+
+				vector feet = body.GetOrigin();
+				feet[1] = feet[1] + 0.15;
+				vector goal = mover.m_vGoal;
+				goal[1] = goal[1] + 0.15;
+				m_aThoughtShapes.Insert(
+					Shape.CreateArrow(
+						feet,
+						goal,
+						0.12,
+						color,
+						ShapeFlags.NOZBUFFER | ShapeFlags.VISIBLE
+					)
+				);
+			}
+		}
+	}
+
+	protected string ThoughtLine(notnull AIAgent agent, notnull KK_AttackPair pair)
+	{
+		string pace = "advance";
+		if (IsTakeCover())
+			pace = "take cover";
+		else if (PushByBounds())
+			pace = "bound";
+
+		string role = "stepping";
+		if (m_bAtPoint)
+			role = "holding the point";
+		else if (IsLeapfrog() && pair.m_iIndex == m_iRunner)
+			role = "this bound";
+		else if (IsLeapfrog())
+			role = "overwatch";
+
+		KK_AttackMover mover = MoverFor(agent);
+		string why = "closing on the step";
+
+		if (IsReleased(agent))
+			why = "on the point, fighting";
+		else if (ServingTreatment(agent))
+			why = "treatment";
+		else if (m_mContactCover.Contains(agent))
+			why = "contact, running to cover";
+		else if (mover.m_bDeviationHold)
+			why = "held, ahead of the other pair";
+		else if (EngagePlantHolds(agent))
+			why = "planted, engage owns his feet";
+		else if (pair.m_bRegroup)
+			why = "forming on the lead";
+		else if (PairEngaging(pair))
+			why = "pair in contact, step waits";
+		else if (PairResumeWait(pair))
+			why = "contact ended, waiting to move";
+		else if (mover.m_bArrived || pair.m_bArrived)
+			why = "arrived, scanning the lane";
+		else if (m_mSettledAt.Contains(agent))
+			why = "at his slot, rifle up";
+		else if (mover.m_bPaused || pair.m_bPaused)
+			why = "paused after the step, scanning";
+		else if (!mover.m_bHasGoal && !pair.m_bHasGoal)
+			why = "picking the next step";
+
+		return string.Format(
+			"%1   pair %2   %3\n%4",
+			pace,
+			pair.m_iIndex,
+			role,
+			why
+		);
 	}
 
 	// Jog keeps the rifle up. A lone pair on Bound uses this path too.
@@ -1730,6 +1867,34 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return !StanceSees(body, low, threat) && StanceSees(body, high, threat);
 	}
 
+	// The game marks the weapon obstructed when the barrel is in the cover.
+	// Standing clears that state, so the decision stays for this spot.
+	// Otherwise he would crouch again on the next pass.
+	protected bool CrouchBarrelBlocked(AIAgent agent, IEntity body)
+	{
+		if (!agent || !body)
+			return false;
+
+		if (m_BarrelStand.Contains(agent))
+			return true;
+
+		CharacterControllerComponent controller =
+			CharacterControllerComponent.Cast(
+				body.FindComponent(CharacterControllerComponent)
+			);
+		if (!controller || controller.GetStance() != ECharacterStance.CROUCH)
+			return false;
+
+		if (!controller.IsWeaponRaised())
+			return false;
+
+		if (controller.GetWeaponObstructedState() == 0)
+			return false;
+
+		m_BarrelStand.Insert(agent);
+		return true;
+	}
+
 	protected bool StanceSees(IEntity body, vector from, vector threat)
 	{
 		BaseWorld world;
@@ -2863,6 +3028,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactWall.Remove(agent);
 				m_mContactOrder.Remove(agent);
 				m_mReturnFireSince.Remove(agent);
+				m_CoverRotating.RemoveItem(agent);
+				m_BarrelStand.RemoveItem(agent);
 				if (agent.GetControlledEntity())
 				{
 					KK_GarrisonHold.SetCoverScramble(agent.GetControlledEntity(), false);
@@ -2900,6 +3067,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_mContactWall.Remove(agent);
 			m_mContactOrder.Remove(agent);
 			KK_GarrisonHold.ClearEngageLaneBlock(agent);
+			m_BarrelStand.RemoveItem(agent);
 			have = false;
 		}
 
@@ -2914,14 +3082,29 @@ class KK_AttackActivity : SCR_AIActivityBase
 		{
 			m_mContactCover.Set(agent, spot);
 			m_mContactWall.Set(agent, wall);
+			m_BarrelStand.RemoveItem(agent);
 			have = true;
 		}
 
-		bool planted = !have || FlatDistance(body.GetOrigin(), spot) <= COVER_REACH;
+		bool held = m_mContactOrder.Contains(agent) && m_mContactOrder.Get(agent) < 0;
+		float gap = 999;
+		if (have)
+			gap = FlatDistance(body.GetOrigin(), spot);
+		bool stoppedAtCover = have &&
+			!held &&
+			gap <= COVER_STICK &&
+			m_mContactOrder.Contains(agent) &&
+			m_mContactOrder.Get(agent) >= 0 &&
+			now - m_mContactOrder.Get(agent) >= 400 &&
+			FlatSpeed(agent) <= MEMBER_STOP;
+		bool planted = !have || gap <= COVER_REACH || held || stoppedAtCover;
 		// In the open, cover outranks the attack unless he still owes a
-		// short burst or the enemy is on top of him. At the spot, the
-		// attack can have him again.
-		bool shootFirst = !planted && ShotBeforeCover(agent, body, now);
+		// short burst or the enemy is on top of him. A rotate already
+		// chosen is not that choice again. At the spot, the attack can
+		// have him.
+		bool shootFirst = !planted &&
+			!m_CoverRotating.Contains(agent) &&
+			ShotBeforeCover(agent, body, now);
 		if (have && planted && CoverRotateDue(agent, now))
 		{
 			vector leftSpot = spot;
@@ -2949,6 +3132,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactWall.Set(agent, wall);
 				have = true;
 				planted = FlatDistance(body.GetOrigin(), spot) <= COVER_REACH;
+				if (!planted)
+				{
+					m_CoverRotating.Insert(agent);
+					m_BarrelStand.RemoveItem(agent);
+				}
 			}
 		}
 
@@ -2968,9 +3156,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.SetCoverScramble(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, false);
 			KK_GarrisonHold.SetPinned(body, true);
+			m_CoverRotating.RemoveItem(agent);
+			// The open-ground burst must not stay locked for the whole fight.
+			// While it does, the rotate clock never advances.
+			KK_GarrisonHold.ReleaseEngageFeet(agent);
+			ApplyWeaponForSpeed(agent, EMovementType.IDLE);
 			if (have)
 			{
-				SetContactStance(agent, ECharacterStance.CROUCH);
+				if (CrouchBarrelBlocked(agent, body))
+					SetContactStance(agent, ECharacterStance.STAND);
+				else
+					SetContactStance(agent, ECharacterStance.CROUCH);
 				KK_GarrisonHold.LeanAlongWall(body, wall, CoverInterest(body));
 			}
 			else if (MustStandForShot(body))
@@ -2997,6 +3193,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.SetCoverScramble(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, false);
 			KK_GarrisonHold.PlantForContact(body);
+			ApplyWeaponForSpeed(agent, EMovementType.IDLE);
 			return true;
 		}
 
@@ -3011,7 +3208,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!due)
 			return true;
 
-		// Above the attack, so the run to the wall is the behavior.
+		// Above the attack, so the sprint to the wall is the behavior.
+		// Clear the enemy move first, or the step runs along his facing.
+		KK_GarrisonHold.ReleaseCombatAim(agent);
 		KK_AgentMove.Issue(
 			this,
 			m_Group,
@@ -3019,16 +3218,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 			spot,
 			m_mSoloHandlers,
 			KK_AgentMove.SprintPriorityLevel(),
-			EMovementType.RUN
+			EMovementType.SPRINT
 		);
-		ApplyWeaponForSpeed(agent, EMovementType.RUN);
+		ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
 		m_mContactOrder.Set(agent, now);
 		return true;
 	}
 
 	// True while he should shoot before he moves. One man in the pair
-	// does that for a short beat after contact. Anyone does it when the
-	// enemy is close enough that running would be the worse choice.
+	// does that for a short beat after contact, unless a cover spot is
+	// already waiting. Anyone does it when the enemy is close enough
+	// that running would be the worse choice.
 	protected bool ShotBeforeCover(AIAgent agent, IEntity body, float now)
 	{
 		if (!agent || !body)
@@ -3037,6 +3237,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		vector threat;
 		if (ContactThreat(body, threat) && FlatDistance(body.GetOrigin(), threat) <= CLOSE_THREAT)
 			return true;
+
+		if (m_mContactCover.Contains(agent))
+			return false;
 
 		if (!IsReturnFireMan(agent))
 			return false;
@@ -3100,7 +3303,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (distance < 0)
 				continue;
 
-			vector candidate = OnNavmesh(origin + (dir * (distance - 1.1)));
+			vector candidate = CoverSpot(origin, dir, distance);
 			if (distance < 1.6)
 				candidate = OnNavmesh(origin);
 			if (SkipsCover(candidate))
@@ -3136,7 +3339,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (distance < 1.6)
 				continue;
 
-			vector candidate = OnNavmesh(origin + (dir * (distance - 1.1)));
+			vector candidate = CoverSpot(origin, dir, distance);
 			if (SkipsCover(candidate))
 				continue;
 
@@ -3153,6 +3356,26 @@ class KK_AttackActivity : SCR_AIActivityBase
 			wallDir = bestDir;
 
 		return found;
+	}
+
+	// Short of the surface, on the side he is already on. A navmesh snap
+	// through the wall is discarded, or he sprints at a point he cannot reach.
+	protected vector CoverSpot(vector origin, vector dir, float hit)
+	{
+		float back = hit - 1.35;
+		if (back < 0.45)
+			back = 0.45;
+
+		vector candidate = OnNavmesh(origin + (dir * back));
+		vector to = candidate - origin;
+		to[1] = 0;
+		float along = vector.Dot(to, dir);
+		if (along >= 0.3 && along <= hit - 0.35)
+			return candidate;
+
+		candidate = origin + (dir * back);
+		candidate[1] = origin[1];
+		return candidate;
 	}
 
 	// The cover he just left. A rotate will not pick it again.
@@ -3345,15 +3568,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 			pair.m_fFirstStopAt = pair.m_fFirstStopAt + m_fEvalDt;
 	}
 
-	// Cover rotate and the stay reissue wait on wall time. Push those
-	// starts forward for the plant so he does not leave the moment it ends.
+	// The stay reissue waits on wall time. Push that start forward for the
+	// plant so he does not step off the moment it ends. The cover rotate
+	// clock is left alone: it is how long he has been in this spot.
 	protected void HoldEngageCover(AIAgent agent, float now)
 	{
 		if (!agent || m_fEvalDt <= 0)
 			return;
-
-		if (m_mCoverHold.Contains(agent))
-			m_mCoverHold.Set(agent, m_mCoverHold.Get(agent) + m_fEvalDt);
 
 		if (m_mCoverAt.Contains(agent))
 			m_mCoverAt.Set(agent, m_mCoverAt.Get(agent) + m_fEvalDt);
@@ -3548,6 +3769,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_mCoverHold.Remove(agent);
 
 		m_mReturnFireSince.Remove(agent);
+		m_CoverRotating.RemoveItem(agent);
 		if (body)
 		{
 			KK_GarrisonHold.SetCoverScramble(body, false);
@@ -4230,6 +4452,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mCoverAt.Clear();
 		m_mCoverHold.Clear();
 		m_mReturnFireSince.Clear();
+		m_CoverRotating.Clear();
 		m_mContactCover.Clear();
 		m_mContactWall.Clear();
 		m_mContactOrder.Clear();

@@ -5550,6 +5550,15 @@ class KK_GarrisonHold
 		NoteEngageContact(body, now);
 		NotePriorityTarget(body, enemy, now);
 
+		// The sprint to cover is the move. A held shot keeps the rifle up,
+		// and an aimed move will not sprint.
+		if (IsCoverScramble(body))
+		{
+			SetEngageStop(body, false);
+			ReleasePerceivedEnemy(body, false);
+			return;
+		}
+
 		if (EngageHoldActive(body, now))
 		{
 			SetEngageStop(body, !IsCoverShift(body) && !IsCoverScramble(body));
@@ -6378,6 +6387,16 @@ class KK_GarrisonHold
 			return true;
 
 		return mode.KK_GetAttackEngage();
+	}
+
+	// Labels over each soldier while an attack waypoint is running.
+	static bool AttackDebugEnabled()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return false;
+
+		return mode.KK_GetAttackDebug();
 	}
 
 	// Medic and patient leave the attack push. Off keeps the whole squad on it.
