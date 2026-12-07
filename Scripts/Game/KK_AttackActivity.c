@@ -2655,7 +2655,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		foreach (AIAgent agent : pair.m_aAgents)
 		{
 			if (SoldierContact(agent))
+			{
+				DropFormLock(pair);
 				return true;
+			}
 		}
 
 		AIAgent lead = PairLead(pair);
@@ -2705,16 +2708,23 @@ class KK_AttackActivity : SCR_AIActivityBase
 				KK_GarrisonHold.SetPinned(body, false);
 				KK_GarrisonHold.LeanToward(agent, vector.Zero);
 				SetCrouch(agent, false);
+				// The contact strafe is still the move. Left on, the run
+				// to the lead is that slow aimed step.
+				KK_GarrisonHold.ReleaseCombatAim(agent);
 				KK_AgentMove.Issue(
 					this,
 					m_Group,
 					agent,
 					slot,
 					m_mSoloHandlers,
-					KK_AgentMove.PRIORITY_LEVEL,
+					KK_AgentMove.AbsolutePriorityLevel(),
 					EMovementType.RUN
 				);
 				ApplyWeaponForSpeed(agent, EMovementType.RUN);
+				// Leaving the cover sprint unlocks combat movement.
+				// Hold that shut for the jog, or the strafe comes back
+				// and he walks the slot.
+				KK_GarrisonHold.LockSprintMove(body, true);
 				m_mRegroupAt.Set(agent, now);
 				continue;
 			}
@@ -2734,8 +2744,23 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return false;
 	}
 
+	// The form jog refuses a combat strafe. A bound sprint keeps its own lock.
+	protected void DropFormLock(notnull KK_AttackPair pair)
+	{
+		foreach (AIAgent agent : pair.m_aAgents)
+		{
+			if (!agent || KK_GarrisonHold.IsBoundSprint(agent))
+				continue;
+
+			IEntity body = agent.GetControlledEntity();
+			if (body)
+				KK_GarrisonHold.LockSprintMove(body, false);
+		}
+	}
+
 	protected void FinishRegroup(notnull KK_AttackPair pair)
 	{
+		DropFormLock(pair);
 		pair.m_bRegroup = false;
 		pair.m_bHasGoal = false;
 		pair.m_bPaused = false;
