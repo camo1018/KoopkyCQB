@@ -10710,7 +10710,8 @@ class KK_GarrisonHold
 	}
 
 	// Yaw is the gap between the heading and the line from the muzzle to the
-	// pose. Pitch is that line's own pitch. Negative pitch is up.
+	// pose. Pitch is that line's pitch; WriteAimRotation flips it so
+	// negative on the component still means up.
 	protected static void WriteAimAt(AimingComponent aiming, vector from, vector point, float headingDeg)
 	{
 		vector dir = point - from;
@@ -10719,10 +10720,8 @@ class KK_GarrisonHold
 
 		vector angles = dir.VectorToAngles();
 		float yaw = YawDelta(headingDeg, angles[0]);
-		// Written every frame. A level shot reports a pitch just under 360,
-		// and the component's current pitch is near 0, so those two look
-		// like the same angle. Skipping that write left the rifle unarmed
-		// and the trigger never started.
+		// Written every frame. Skipping a pitch that only differs by the
+		// 360 wrap left the rifle unarmed and the trigger never started.
 		WriteAimRotation(aiming, yaw, angles[1]);
 	}
 
@@ -11265,9 +11264,8 @@ class KK_GarrisonHold
 		if (!aiming)
 			return;
 
-		// VectorToAngles pitch for a nearly level shot is just under 360.
-		// The weapon limit is about -80 to 80, so that value clamps to the
-		// top and the rifle stays pitched at the limit.
+		// A downward line reports a pitch just under 360. Left like that, the
+		// weapon limit clamps it to the stop and the rifle stays there.
 		while (yawDeg > 180)
 			yawDeg = yawDeg - 360;
 		while (yawDeg < -180)
@@ -11277,22 +11275,33 @@ class KK_GarrisonHold
 		while (pitchDeg < -180)
 			pitchDeg = pitchDeg + 360;
 
+		// VectorToAngles pitch is positive when the line rises. A shot down
+		// onto a man comes back just under 360, which unwraps negative.
+		// The aiming component uses the other sign: negative is up. Passing
+		// that value through holds the rifle in the air while the near
+		// engage cone is still wide enough to fire.
+		pitchDeg = -pitchDeg;
+
 		vector limitsH;
 		vector limitsV;
 		aiming.GetAimingLimits(limitsH, limitsV);
 		bool hasLimits = limitsH[0] != 0 || limitsH[1] != 0 || limitsV[0] != 0 || limitsV[1] != 0;
 		if (hasLimits)
 		{
-			bool degrees = Math.AbsFloat(limitsH[1]) > 6.5 || Math.AbsFloat(limitsV[1]) > 6.5;
+			float minH = Math.Min(limitsH[0], limitsH[1]);
+			float maxH = Math.Max(limitsH[0], limitsH[1]);
+			float minV = Math.Min(limitsV[0], limitsV[1]);
+			float maxV = Math.Max(limitsV[0], limitsV[1]);
+			bool degrees = Math.AbsFloat(maxH) > 6.5 || Math.AbsFloat(maxV) > 6.5;
 			if (degrees)
 			{
-				yawDeg = Math.Clamp(yawDeg, limitsH[0], limitsH[1]);
-				pitchDeg = Math.Clamp(pitchDeg, limitsV[0], limitsV[1]);
+				yawDeg = Math.Clamp(yawDeg, minH, maxH);
+				pitchDeg = Math.Clamp(pitchDeg, minV, maxV);
 			}
 			else
 			{
-				yawDeg = Math.Clamp(yawDeg * Math.DEG2RAD, limitsH[0], limitsH[1]) / Math.DEG2RAD;
-				pitchDeg = Math.Clamp(pitchDeg * Math.DEG2RAD, limitsV[0], limitsV[1]) / Math.DEG2RAD;
+				yawDeg = Math.Clamp(yawDeg * Math.DEG2RAD, minH, maxH) / Math.DEG2RAD;
+				pitchDeg = Math.Clamp(pitchDeg * Math.DEG2RAD, minV, maxV) / Math.DEG2RAD;
 			}
 		}
 
