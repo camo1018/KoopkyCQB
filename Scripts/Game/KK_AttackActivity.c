@@ -55,6 +55,16 @@ class KK_AttackMover
 	}
 }
 
+class KK_AttackThought
+{
+	AIAgent m_Agent;
+	string m_sText;
+	int m_iColor;
+	vector m_vGoal;
+	bool m_bHasGoal;
+	bool m_bCover;
+}
+
 class KK_AttackActivity : SCR_AIActivityBase
 {
 	protected KK_AttackWaypoint m_AttackWaypoint;
@@ -86,6 +96,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref map<AIAgent, vector> m_mContactCover = new map<AIAgent, vector>();
 	// Flat direction from the man toward the wall he took. The lean uses it.
 	protected ref map<AIAgent, vector> m_mContactWall = new map<AIAgent, vector>();
+	// 3 building, 2 tall object, 1 road or ground, missing when he has no spot.
+	protected ref map<AIAgent, int> m_mContactKind = new map<AIAgent, int>();
 	protected ref map<AIAgent, float> m_mContactOrder = new map<AIAgent, float>();
 	protected ref set<AIAgent> m_WasContact = new set<AIAgent>();
 	protected ref set<AIAgent> m_CoverRotating = new set<AIAgent>();
@@ -131,6 +143,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected float m_fMedicOrderAt;
 	protected bool m_bMedicHeld;
 	protected ref array<ref Shape> m_aThoughtShapes = {};
+	protected ref array<ref KK_AttackThought> m_aThoughts = {};
+	protected bool m_bThoughtTick;
 
 	protected static const float STEP_REACH = 4;
 	// Close enough to the cover spot to plant. Looser than this and he
@@ -336,21 +350,22 @@ class KK_AttackActivity : SCR_AIActivityBase
 	}
 
 	// One line over each soldier: the pace, his pair, whether this bound
-	// is his, and the reason his feet are doing what they are doing. A
-	// line runs from him to the step he is closing on. The attack debug
-	// checkbox on the game mode owns it.
+	// is his, and the reason his feet are doing what they are doing. The
+	// arrow runs to the spot he is actually going: the cover he chose, or
+	// his slot on the step. The attack debug checkbox on the game mode
+	// owns it. The words are redrawn every frame. The decision itself
+	// only changes when this activity evaluates.
 	protected void DrawAttackDebug()
 	{
-		if (!m_aThoughtShapes)
-			m_aThoughtShapes = new array<ref Shape>();
-		m_aThoughtShapes.Clear();
+		if (!m_aThoughts)
+			m_aThoughts = new array<ref KK_AttackThought>();
+		m_aThoughts.Clear();
 
 		if (!KK_GarrisonHold.AttackDebugEnabled())
+		{
+			StopThoughts();
 			return;
-
-		BaseWorld world = GetGame().GetWorld();
-		if (!world)
-			return;
+		}
 
 		foreach (KK_AttackPair pair : m_aPairs)
 		{
@@ -359,53 +374,158 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			foreach (AIAgent agent : pair.m_aAgents)
 			{
-				if (!agent)
+				if (!agent || !agent.GetControlledEntity())
 					continue;
 
-				IEntity body = agent.GetControlledEntity();
-				if (!body)
-					continue;
-
-				vector head = body.GetOrigin();
-				head[1] = head[1] + 2.05;
-
-				int color = 0xFFFFFF40;
+				KK_AttackThought thought = new KK_AttackThought();
+				thought.m_Agent = agent;
+				thought.m_sText = ThoughtLine(agent, pair);
+				thought.m_iColor = 0xFFFFFF40;
 				if (IsLeapfrog() && pair.m_iIndex == m_iRunner)
-					color = 0xFF40C0FF;
+					thought.m_iColor = 0xFF40C0FF;
 				else if (IsLeapfrog())
-					color = 0xFF40FF80;
+					thought.m_iColor = 0xFF40FF80;
 
-				DebugTextWorldSpace.Create(
-					world,
-					ThoughtLine(agent, pair),
-					DebugTextFlags.FACE_CAMERA | DebugTextFlags.ONCE | DebugTextFlags.CENTER,
-					head[0],
-					head[1],
-					head[2],
-					14,
-					color,
-					0xAA000000
-				);
-
-				KK_AttackMover mover = MoverFor(agent);
-				if (!mover.m_bHasGoal)
-					continue;
-
-				vector feet = body.GetOrigin();
-				feet[1] = feet[1] + 0.15;
-				vector goal = mover.m_vGoal;
-				goal[1] = goal[1] + 0.15;
-				m_aThoughtShapes.Insert(
-					Shape.CreateArrow(
-						feet,
-						goal,
-						0.12,
-						color,
-						ShapeFlags.NOZBUFFER | ShapeFlags.VISIBLE
-					)
-				);
+				vector goal;
+				thought.m_bCover = m_mContactCover.Contains(agent);
+				thought.m_bHasGoal = WantedGoal(agent, pair, goal);
+				thought.m_vGoal = goal;
+				if (thought.m_bHasGoal)
+				{
+					string kind = "step";
+					if (thought.m_bCover)
+						kind = "cover";
+					thought.m_sText = string.Format("%1\n%2", kind, thought.m_sText);
+				}
+				m_aThoughts.Insert(thought);
 			}
 		}
+
+		if (m_aThoughts.IsEmpty())
+		{
+			StopThoughts();
+			return;
+		}
+
+		if (m_bThoughtTick)
+			return;
+
+		m_bThoughtTick = true;
+		GetGame().GetCallqueue().CallLater(ThoughtTick, 0, true);
+	}
+
+	protected void ThoughtTick()
+	{
+		if (!m_bThoughtTick)
+			return;
+
+		if (!KK_GarrisonHold.AttackDebugEnabled() || m_bFinished || m_bCancelled)
+		{
+			StopThoughts();
+			return;
+		}
+
+		PaintThoughts();
+	}
+
+	protected void PaintThoughts()
+	{
+		if (!m_aThoughtShapes)
+			m_aThoughtShapes = new array<ref Shape>();
+		m_aThoughtShapes.Clear();
+
+		BaseWorld world = GetGame().GetWorld();
+		if (!world || !m_aThoughts)
+			return;
+
+		foreach (KK_AttackThought thought : m_aThoughts)
+		{
+			if (!thought || !thought.m_Agent)
+				continue;
+
+			IEntity body = thought.m_Agent.GetControlledEntity();
+			if (!body)
+				continue;
+
+			vector head = body.GetOrigin();
+			head[1] = head[1] + 2.05;
+
+			DebugTextWorldSpace.Create(
+				world,
+				thought.m_sText,
+				DebugTextFlags.FACE_CAMERA | DebugTextFlags.ONCE | DebugTextFlags.CENTER,
+				head[0],
+				head[1],
+				head[2],
+				14,
+				thought.m_iColor,
+				0xAA000000
+			);
+
+			if (!thought.m_bHasGoal)
+				continue;
+
+			vector feet = body.GetOrigin();
+			feet[1] = feet[1] + 0.15;
+			vector goal = thought.m_vGoal;
+			goal[1] = goal[1] + 0.15;
+			int arrow = thought.m_iColor;
+			if (thought.m_bCover)
+				arrow = 0xFFFF8040;
+			m_aThoughtShapes.Insert(
+				Shape.CreateArrow(
+					feet,
+					goal,
+					0.12,
+					arrow,
+					ShapeFlags.NOZBUFFER | ShapeFlags.VISIBLE
+				)
+			);
+		}
+	}
+
+	protected void StopThoughts()
+	{
+		m_bThoughtTick = false;
+		GetGame().GetCallqueue().Remove(ThoughtTick);
+		m_aThoughts = {};
+		if (m_aThoughtShapes)
+			m_aThoughtShapes.Clear();
+	}
+
+	// Cover while he has a spot. Otherwise the slot he was ordered on the step.
+	protected bool WantedGoal(notnull AIAgent agent, notnull KK_AttackPair pair, out vector goal)
+	{
+		goal = vector.Zero;
+		if (m_mContactCover.Contains(agent))
+		{
+			goal = m_mContactCover.Get(agent);
+			return true;
+		}
+
+		vector axis;
+		vector right;
+		bool sided = BuildAxis(axis, right);
+		float side = 0;
+		if (sided)
+			side = MemberSide(pair, agent);
+
+		KK_AttackMover mover = MoverFor(agent);
+		if (mover.m_bHasGoal)
+		{
+			goal = mover.m_vGoal;
+			if (sided)
+				goal = goal + (right * side);
+			return true;
+		}
+
+		if (!pair.m_bHasGoal)
+			return false;
+
+		goal = pair.m_vGoal;
+		if (sided)
+			goal = goal + (right * side);
+		return true;
 	}
 
 	protected string ThoughtLine(notnull AIAgent agent, notnull KK_AttackPair pair)
@@ -2563,6 +2683,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			m_mContactCover.Remove(agent);
 			m_mContactWall.Remove(agent);
+			m_mContactKind.Remove(agent);
 			m_mContactOrder.Remove(agent);
 
 			vector slot = leadPos;
@@ -2839,6 +2960,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		m_mContactCover.Remove(agent);
 		m_mContactWall.Remove(agent);
+		m_mContactKind.Remove(agent);
 		m_mContactOrder.Remove(agent);
 		KK_GarrisonHold.LeanToward(agent, vector.Zero);
 		KK_AttackMover mover = MoverFor(agent);
@@ -3026,6 +3148,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_WasContact.RemoveItem(agent);
 				m_mContactCover.Remove(agent);
 				m_mContactWall.Remove(agent);
+				m_mContactKind.Remove(agent);
 				m_mContactOrder.Remove(agent);
 				m_mReturnFireSince.Remove(agent);
 				m_CoverRotating.RemoveItem(agent);
@@ -3065,6 +3188,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		{
 			m_mContactCover.Remove(agent);
 			m_mContactWall.Remove(agent);
+			m_mContactKind.Remove(agent);
 			m_mContactOrder.Remove(agent);
 			KK_GarrisonHold.ClearEngageLaneBlock(agent);
 			m_BarrelStand.RemoveItem(agent);
@@ -3072,16 +3196,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		vector wall;
+		int kind = 0;
 		if (have)
 		{
 			spot = m_mContactCover.Get(agent);
 			if (m_mContactWall.Contains(agent))
 				wall = m_mContactWall.Get(agent);
+			if (m_mContactKind.Contains(agent))
+				kind = m_mContactKind.Get(agent);
 		}
-		else if (PickContactCover(body, spot, wall))
+		else if (PickContactCover(body, spot, wall, kind, 0, 0, false))
 		{
 			m_mContactCover.Set(agent, spot);
 			m_mContactWall.Set(agent, wall);
+			m_mContactKind.Set(agent, kind);
 			m_BarrelStand.RemoveItem(agent);
 			have = true;
 		}
@@ -3105,31 +3233,50 @@ class KK_AttackActivity : SCR_AIActivityBase
 		bool shootFirst = !planted &&
 			!m_CoverRotating.Contains(agent) &&
 			ShotBeforeCover(agent, body, now);
-		if (have && planted && CoverRotateDue(agent, now))
+		if (planted && CoverLeaveDue(agent, body, now, kind))
 		{
 			vector leftSpot = spot;
 			vector leftWall = wall;
-			m_mContactCover.Remove(agent);
-			m_mContactWall.Remove(agent);
-			m_mContactOrder.Remove(agent);
+			int leftKind = kind;
+			bool hadSpot = have;
+			if (hadSpot)
+			{
+				m_mContactCover.Remove(agent);
+				m_mContactWall.Remove(agent);
+				m_mContactKind.Remove(agent);
+				m_mContactOrder.Remove(agent);
+				m_bSkipCover = true;
+				m_vSkipCover = leftSpot;
+			}
 			m_mCoverHold.Remove(agent);
-			m_bSkipCover = true;
-			m_vSkipCover = leftSpot;
-			bool shifted = PickContactCover(body, spot, wall);
+			int minKind = 0;
+			float reach = 0;
+			if (leftKind < 3)
+			{
+				minKind = leftKind + 1;
+				reach = 40;
+			}
+			bool shifted = PickContactCover(body, spot, wall, kind, minKind, reach, SeekCoverTowardPoint());
 			m_bSkipCover = false;
 			if (!shifted)
 			{
-				spot = leftSpot;
-				wall = leftWall;
-				m_mContactCover.Set(agent, spot);
-				m_mContactWall.Set(agent, wall);
-				m_mContactOrder.Set(agent, -1);
+				kind = leftKind;
+				if (hadSpot)
+				{
+					spot = leftSpot;
+					wall = leftWall;
+					m_mContactCover.Set(agent, spot);
+					m_mContactWall.Set(agent, wall);
+					m_mContactKind.Set(agent, kind);
+					m_mContactOrder.Set(agent, -1);
+				}
 				m_mCoverHold.Set(agent, now);
 			}
 			else
 			{
 				m_mContactCover.Set(agent, spot);
 				m_mContactWall.Set(agent, wall);
+				m_mContactKind.Set(agent, kind);
 				have = true;
 				planted = FlatDistance(body.GetOrigin(), spot) <= COVER_REACH;
 				if (!planted)
@@ -3268,57 +3415,101 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return true;
 	}
 
-	// Nearest solid cover inside the take-cover radius, on the threat
-	// side when he has one. A wall he is already against is this spot.
-	protected bool PickContactCover(IEntity body, out vector spot, out vector wallDir)
+	// Solid cover inside the take-cover radius. A building or other tall
+	// object beats a nearer road edge or curb. Hard cover may sit off the
+	// threat line. Soft cover stays on the threat side, and only if nothing
+	// harder was found. A wall he is already against is this spot.
+	protected bool PickContactCover(
+		IEntity body,
+		out vector spot,
+		out vector wallDir,
+		out int coverKind,
+		int minKind,
+		float reachOverride,
+		bool towardPoint)
 	{
 		spot = body.GetOrigin();
 		wallDir = vector.Zero;
+		coverKind = 0;
 		vector threat;
 		bool known = ContactThreat(body, threat);
 		float reach = CoverRadius();
+		if (reachOverride > reach)
+			reach = reachOverride;
+		vector point = vector.Zero;
+		bool steer = towardPoint && m_AttackWaypoint;
+		if (steer)
+			point = m_AttackWaypoint.GetOrigin();
 
 		float best = -1;
+		int bestKind = 0;
 		bool found = false;
 		vector bestDir;
 		vector origin = body.GetOrigin();
+		vector toThreat = vector.Zero;
+		bool aimed = false;
+		if (known)
+		{
+			toThreat = threat - origin;
+			toThreat[1] = 0;
+			if (toThreat.Length() > 0.5)
+			{
+				toThreat.Normalize();
+				aimed = true;
+			}
+		}
 
 		for (int step = 0; step < 12; step++)
 		{
 			float angle = (Math.PI2 * step) / 12;
 			vector dir = Vector(Math.Sin(angle), 0, Math.Cos(angle));
-			if (known)
+			float toward = 1;
+			if (aimed)
+				toward = vector.Dot(dir, toThreat);
+
+			float distance;
+			int kind = ProbeCoverKind(origin, dir, reach, distance);
+			if (kind <= 0)
+				continue;
+
+			// Buildings count beside him. A curb only counts toward the threat.
+			if (aimed)
 			{
-				vector toThreat = threat - origin;
-				toThreat[1] = 0;
-				if (toThreat.Length() > 0.5)
+				if (kind >= 3)
 				{
-					toThreat.Normalize();
-					if (vector.Dot(dir, toThreat) < 0.35)
+					if (toward < -0.15)
 						continue;
+				}
+				else if (toward < 0.35)
+				{
+					continue;
 				}
 			}
 
-			float distance = RayCoverDistance(origin, dir, reach);
-			if (distance < 0)
-				continue;
-
 			vector candidate = CoverSpot(origin, dir, distance);
-			if (distance < 1.6)
+			if (distance < 1.6 && kind >= 2)
 				candidate = OnNavmesh(origin);
 			if (SkipsCover(candidate))
 				continue;
 
-			if (distance < 1.6)
+			if (kind < minKind)
+				continue;
+
+			if (steer)
 			{
-				spot = candidate;
-				wallDir = dir;
-				return true;
+				float here = FlatDistance(origin, point);
+				float there = FlatDistance(candidate, point);
+				if (there > here + 2)
+					continue;
 			}
 
-			if (best >= 0 && distance >= best)
+			if (kind < bestKind)
 				continue;
 
+			if (kind == bestKind && best >= 0 && distance >= best)
+				continue;
+
+			bestKind = kind;
 			best = distance;
 			bestDir = dir;
 			spot = candidate;
@@ -3326,36 +3517,258 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		if (found)
-			wallDir = bestDir;
-
-		if (found || known)
-			return found;
-
-		for (int step = 0; step < 12; step++)
 		{
-			float angle = (Math.PI2 * step) / 12;
-			vector dir = Vector(Math.Sin(angle), 0, Math.Cos(angle));
-			float distance = RayCoverDistance(origin, dir, reach);
-			if (distance < 1.6)
-				continue;
-
-			vector candidate = CoverSpot(origin, dir, distance);
-			if (SkipsCover(candidate))
-				continue;
-
-			if (best >= 0 && distance >= best)
-				continue;
-
-			best = distance;
-			bestDir = dir;
-			spot = candidate;
-			found = true;
-		}
-
-		if (found)
 			wallDir = bestDir;
+			coverKind = bestKind;
+		}
 
 		return found;
+	}
+
+	// A building waits out the rotate. Weaker cover looks again every few
+	// seconds, and a second while his feet sit in the shot's flyby tube.
+	protected bool CoverLeaveDue(AIAgent agent, IEntity body, float now, int kind)
+	{
+		if (kind >= 3)
+			return CoverRotateDue(agent, now);
+
+		if (!agent || !m_mCoverHold.Contains(agent))
+			return false;
+
+		float seconds = 4;
+		if (body && KK_GarrisonHold.FiredAt(body))
+			seconds = 1;
+
+		return now - m_mCoverHold.Get(agent) >= seconds * 1000 * CoverStagger(agent);
+	}
+
+	protected bool SeekCoverTowardPoint()
+	{
+		return m_AttackWaypoint && m_AttackWaypoint.GetCoverSeek() == KK_ECoverSeek.DESTINATION;
+	}
+
+	protected float CoverStagger(AIAgent agent)
+	{
+		int index = 0;
+		int seen = 0;
+		foreach (KK_AttackPair pair : m_aPairs)
+		{
+			if (!pair)
+				continue;
+
+			foreach (AIAgent other : pair.m_aAgents)
+			{
+				if (other == agent)
+					index = seen;
+
+				seen++;
+			}
+		}
+
+		return 1 + (Math.Mod(index, 4) * 0.25);
+	}
+
+	// 3 building, 2 other tall object, 1 terrain or road, 0 not cover.
+	// Foliage is stepped through. A low road edge is not cover.
+	protected int ProbeCoverKind(vector feet, vector direction, float reach, out float distance)
+	{
+		distance = -1;
+		direction[1] = 0;
+		if (direction.Length() < 0.01 || reach <= 0)
+			return 0;
+
+		direction.Normalize();
+		float travelled = 0;
+		vector start = feet + Vector(0, 1.15, 0) + (direction * 0.35);
+		IEntity hitEnt;
+		bool road = false;
+		bool saw = false;
+
+		for (int hop = 0; hop < 4; hop++)
+		{
+			float remaining = reach - travelled;
+			if (remaining < 0.6)
+				return 0;
+
+			float segment = RayCoverSegment(start, direction, remaining, hitEnt);
+			if (segment < 0)
+				return 0;
+
+			string material = m_CoverTrace.TraceMaterial;
+			if (CoverNameIsFoliage(hitEnt, material))
+			{
+				float skip = segment + 0.4;
+				travelled += skip;
+				start = start + (direction * skip);
+				continue;
+			}
+
+			distance = travelled + segment;
+			road = CoverNameIsRoad(hitEnt, material);
+			saw = true;
+			break;
+		}
+
+		if (!saw)
+			return 0;
+
+		IEntity lowEnt = hitEnt;
+		if (CoverEntityIsBuilding(lowEnt))
+			return 3;
+
+		IEntity highEnt;
+		float high = RayCoverSegment(
+			feet + Vector(0, 1.75, 0) + (direction * 0.35),
+			direction,
+			reach,
+			highEnt
+		);
+		bool tall = high >= 0 && Math.AbsFloat(high - distance) < 1.4;
+		if (!tall)
+		{
+			if (road || !lowEnt)
+				return 0;
+
+			return 1;
+		}
+
+		if (road || !lowEnt)
+			return 1;
+
+		return 2;
+	}
+
+	protected float RayCoverSegment(vector start, vector direction, float reach, out IEntity hitEnt)
+	{
+		hitEnt = null;
+		BaseWorld world;
+		if (GetGame())
+			world = GetGame().GetWorld();
+
+		if (!world || reach <= 0)
+			return -1;
+
+		if (!m_CoverTrace)
+			m_CoverTrace = new TraceParam();
+
+		m_CoverTrace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
+		m_CoverTrace.Start = start;
+		m_CoverTrace.End = start + (direction * reach);
+		m_CoverTrace.Exclude = null;
+		m_CoverTrace.TraceEnt = null;
+
+		float fraction = world.TraceMove(m_CoverTrace, FilterCover);
+		hitEnt = m_CoverTrace.TraceEnt;
+		if (fraction >= 0.98)
+			return -1;
+
+		return fraction * reach;
+	}
+
+	protected bool CoverEntityIsBuilding(IEntity entity)
+	{
+		IEntity cursor = entity;
+		while (cursor)
+		{
+			if (BaseBuilding.Cast(cursor))
+				return true;
+
+			if (CoverTextIsBuilding(cursor.GetName()) || CoverTextIsBuilding(cursor.ClassName()))
+				return true;
+
+			EntityPrefabData prefabData = cursor.GetPrefabData();
+			if (prefabData && CoverTextIsBuilding(string.Format("%1", prefabData.GetPrefabName())))
+				return true;
+
+			cursor = cursor.GetParent();
+		}
+
+		return false;
+	}
+
+	protected bool CoverTextIsBuilding(string name)
+	{
+		if (name.IsEmpty())
+			return false;
+
+		string lower = name;
+		lower.ToLower();
+		return lower.Contains("building") ||
+			lower.Contains("house") ||
+			lower.Contains("structur") ||
+			lower.Contains("wall") ||
+			lower.Contains("bunker") ||
+			lower.Contains("ruin") ||
+			lower.Contains("barrack");
+	}
+
+	protected bool CoverNameIsRoad(IEntity entity, string material)
+	{
+		if (CoverTextIsRoad(material))
+			return true;
+
+		IEntity cursor = entity;
+		while (cursor)
+		{
+			if (CoverTextIsRoad(cursor.GetName()) || CoverTextIsRoad(cursor.ClassName()))
+				return true;
+
+			EntityPrefabData prefabData = cursor.GetPrefabData();
+			if (prefabData && CoverTextIsRoad(string.Format("%1", prefabData.GetPrefabName())))
+				return true;
+
+			cursor = cursor.GetParent();
+		}
+
+		return false;
+	}
+
+	protected bool CoverTextIsRoad(string name)
+	{
+		if (name.IsEmpty())
+			return false;
+
+		string lower = name;
+		lower.ToLower();
+		return lower.Contains("road") ||
+			lower.Contains("asphalt") ||
+			lower.Contains("sidewalk") ||
+			lower.Contains("pavement") ||
+			lower.Contains("curb") ||
+			lower.Contains("kerb");
+	}
+
+	protected bool CoverNameIsFoliage(IEntity entity, string material)
+	{
+		if (CoverTextIsFoliage(material))
+			return true;
+
+		if (!entity)
+			return false;
+
+		if (CoverTextIsFoliage(entity.GetName()) || CoverTextIsFoliage(entity.ClassName()))
+			return true;
+
+		EntityPrefabData prefabData = entity.GetPrefabData();
+		if (!prefabData)
+			return false;
+
+		return CoverTextIsFoliage(string.Format("%1", prefabData.GetPrefabName()));
+	}
+
+	protected bool CoverTextIsFoliage(string name)
+	{
+		if (name.IsEmpty())
+			return false;
+
+		string lower = name;
+		lower.ToLower();
+		return lower.Contains("grass") ||
+			lower.Contains("bush") ||
+			lower.Contains("foliage") ||
+			lower.Contains("shrub") ||
+			lower.Contains("hedge") ||
+			lower.Contains("tree");
 	}
 
 	// Short of the surface, on the side he is already on. A navmesh snap
@@ -3402,23 +3815,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (seconds <= 0 || !m_mCoverHold.Contains(agent))
 			return false;
 
-		int index = 0;
-		int seen = 0;
-		foreach (KK_AttackPair pair : m_aPairs)
-		{
-			if (!pair)
-				continue;
-
-			foreach (AIAgent other : pair.m_aAgents)
-			{
-				if (other == agent)
-					index = seen;
-
-				seen++;
-			}
-		}
-
-		float wait = seconds * 1000 * (1 + (Math.Mod(index, 4) * 0.25));
+		float wait = seconds * 1000 * CoverStagger(agent);
 		return now - m_mCoverHold.Get(agent) >= wait;
 	}
 
@@ -3804,12 +4201,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 		// stay selected over that fight, or he stops and shoots instead.
 		vector backTo = m_vTarget;
 		vector backWall;
+		int backKind;
 		if (body && m_mContactCover.Contains(agent))
 			backTo = m_mContactCover.Get(agent);
-		else if (body && PickContactCover(body, backTo, backWall))
+		else if (body && PickContactCover(body, backTo, backWall, backKind, 0, 0, false))
 		{
 			m_mContactCover.Set(agent, backTo);
 			m_mContactWall.Set(agent, backWall);
+			m_mContactKind.Set(agent, backKind);
 		}
 
 		KK_AgentMove.Issue(
@@ -4455,6 +4854,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_CoverRotating.Clear();
 		m_mContactCover.Clear();
 		m_mContactWall.Clear();
+		m_mContactKind.Clear();
 		m_mContactOrder.Clear();
 		m_WasContact.Clear();
 		m_mRegroupAt.Clear();
@@ -4637,6 +5037,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 	void CancelAttack()
 	{
+		StopThoughts();
+
 		if (m_bCancelled || m_bFinished)
 			return;
 
@@ -4663,6 +5065,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 	protected void CompleteAttack()
 	{
+		StopThoughts();
+
 		if (m_bFinished)
 			return;
 

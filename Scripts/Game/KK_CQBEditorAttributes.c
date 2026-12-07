@@ -226,6 +226,7 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 45: return mode.KK_GetPerformanceLog();
 			case 49: return mode.KK_GetAttackEngage();
 			case 54: return mode.KK_GetAttackMedic();
+			case 63: return mode.KK_GetAttackDebug();
 			case 55: return mode.KK_GetAttackEngageHeardShot();
 			case 56: return mode.KK_GetAttackEngageSuspected();
 			case 57: return mode.KK_GetAttackEngageThreatening();
@@ -233,6 +234,7 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 61: return mode.KK_GetAttackEngageHitMate();
 			case 59: return mode.KK_GetAttackEngageShotImpact();
 			case 60: return mode.KK_GetAttackEngageHeardPath();
+			case 65: return mode.KK_GetCoverSeek() == KK_ECoverSeek.DESTINATION;
 		}
 
 		return mode.KK_GetGarrisonAfterClear();
@@ -267,6 +269,7 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 45: mode.KK_SetPerformanceLog(value); break;
 			case 49: mode.KK_SetAttackEngage(value); break;
 			case 54: mode.KK_SetAttackMedic(value); break;
+			case 63: mode.KK_SetAttackDebug(value); break;
 			case 55: mode.KK_SetAttackEngageHeardShot(value); break;
 			case 56: mode.KK_SetAttackEngageSuspected(value); break;
 			case 57: mode.KK_SetAttackEngageThreatening(value); break;
@@ -274,6 +277,12 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 61: mode.KK_SetAttackEngageHitMate(value); break;
 			case 59: mode.KK_SetAttackEngageShotImpact(value); break;
 			case 60: mode.KK_SetAttackEngageHeardPath(value); break;
+			case 65:
+				if (value)
+					mode.KK_SetCoverSeek(KK_ECoverSeek.DESTINATION);
+				else
+					mode.KK_SetCoverSeek(KK_ECoverSeek.SITUATION);
+				break;
 			default: mode.KK_SetGarrisonAfterClear(value); break;
 		}
 	}
@@ -562,9 +571,13 @@ class KK_CQBAttrCoverRadius : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrCoverRotateGap : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrCoverSeek : KK_CQBBoolEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackEngage : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackMedic : KK_CQBBoolEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackDebug : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackEngageInitial : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]

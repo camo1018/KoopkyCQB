@@ -3886,6 +3886,30 @@ class KK_GarrisonHold
 		return world.GetWorldTime();
 	}
 
+	// Vanilla suppression flyby. His feet sit in the 13 m tube along the
+	// muzzle direction. The bullet is not traced.
+	static bool FiredAt(IEntity body)
+	{
+		if (!body || !s_HeardWhen.Contains(body) || !s_HeardPlace.Contains(body) || !s_HeardDir.Contains(body))
+			return false;
+
+		if (WorldTime() - s_HeardWhen.Get(body) > HeardShotMs())
+			return false;
+
+		vector dir = s_HeardDir.Get(body);
+		if (dir.Length() < 0.01)
+			return false;
+
+		dir.Normalize();
+		vector muzzle = s_HeardPlace.Get(body);
+		return Math3D.IntersectionPointCylinder(
+			body.GetOrigin(),
+			muzzle,
+			muzzle + (dir * ATTACK_CONTACT_RANGE),
+			13
+		);
+	}
+
 	protected static int MagazineAmmoInInventory(
 		IEntity body,
 		BaseMagazineWell well,

@@ -5,6 +5,12 @@ enum KK_EAttackPace
 	TAKE_COVER
 }
 
+enum KK_ECoverSeek
+{
+	SITUATION,
+	DESTINATION
+}
+
 class KK_AttackWaypointClass : SCR_AIWaypointClass
 {
 }
@@ -43,6 +49,9 @@ class KK_AttackWaypoint : SCR_AIWaypoint
 
 	[Attribute("6", UIWidgets.EditBox, "How far he must move from the cover he leaves when he rotates (m). 0 lets him pick the same spot.")]
 	protected float m_fCoverRotateGap;
+
+	[Attribute("0", UIWidgets.ComboBox, "Situation: in weak cover he looks for a better building or tall object nearby, including off to the side. The waypoint does not steer that choice. Destination: he takes that better spot only when it is closer to the waypoint. A better building behind him is ignored.", "", ParamEnumArray.FromEnum(KK_ECoverSeek))]
+	protected KK_ECoverSeek m_eCoverSeek;
 
 	protected bool m_bReplaced;
 
@@ -115,6 +124,14 @@ class KK_AttackWaypoint : SCR_AIWaypoint
 		return Math.Max(m_fCoverRotateGap, 0);
 	}
 
+	KK_ECoverSeek GetCoverSeek()
+	{
+		if (m_eCoverSeek == KK_ECoverSeek.DESTINATION)
+			return KK_ECoverSeek.DESTINATION;
+
+		return KK_ECoverSeek.SITUATION;
+	}
+
 	void ApplyScenarioSettings()
 	{
 		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
@@ -131,6 +148,7 @@ class KK_AttackWaypoint : SCR_AIWaypoint
 		m_fCoverRotate = mode.KK_GetCoverRotate();
 		m_fCoverRadius = mode.KK_GetCoverRadius();
 		m_fCoverRotateGap = mode.KK_GetCoverRotateGap();
+		m_eCoverSeek = mode.KK_GetCoverSeek();
 	}
 
 	void MarkReplaced()

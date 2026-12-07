@@ -149,6 +149,9 @@ modded class SCR_BaseGameMode
 	[Attribute("1", UIWidgets.CheckBox, "If enabled, a medic leaves an attack push to treat men who are down or still need treatment, behind the squad. Everyone else keeps moving. A live contact keeps them in the fight. With another waypoint queued, the squad waits at the point until those men catch up and the squad has treated what it can.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackMedic;
 
+	[Attribute("0", UIWidgets.CheckBox, "Attack Waypoint Debug", category: "Koopky CQB/Attack")]
+	protected bool m_bKK_AttackDebug;
+
 	[Attribute("2", UIWidgets.EditBox, "Upon first contact with an enemy, engaging unit will stop to engage the target for this many seconds before handing off the movement to base AI.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackEngageInitial;
 
@@ -196,6 +199,9 @@ modded class SCR_BaseGameMode
 
 	[Attribute("6", UIWidgets.EditBox, "Take cover: how far a soldier must move from the cover he leaves when he rotates (m). 0 lets him pick the same spot again.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverRotateGap;
+
+	[Attribute("0", UIWidgets.ComboBox, "Situation: in weak cover he looks for a better building or tall object nearby, including off to the side. The waypoint does not steer that choice. Destination: he takes that better spot only when it is closer to the waypoint. A better building behind him is ignored.", "", ParamEnumArray.FromEnum(KK_ECoverSeek), category: "Koopky CQB/Attack")]
+	protected KK_ECoverSeek m_eKK_CoverSeek;
 
 	[Attribute("1", UIWidgets.CheckBox, "While clearing, garrisoning, or on an attack waypoint, suppression does not slow recognition and the first shot does not wait. An attack recognizes much faster than alerted for the whole order, and its first shot does not wait.", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_SharpCombat;
@@ -440,6 +446,7 @@ modded class SCR_BaseGameMode
 			KK_ReadFloat(context, "CoverHandoff", m_fKK_CoverHandoff);
 			KK_ReadBool(context, "AttackEngage", m_bKK_AttackEngage);
 			KK_ReadBool(context, "AttackMedic", m_bKK_AttackMedic);
+			KK_ReadBool(context, "AttackDebug", m_bKK_AttackDebug);
 			KK_ReadFloat(context, "AttackEngageInitial", m_fKK_AttackEngageInitial);
 			KK_ReadFloat(context, "AttackEngageInterval", m_fKK_AttackEngageInterval);
 			KK_ReadFloat(context, "AttackEngageRepeat", m_fKK_AttackEngageRepeat);
@@ -456,6 +463,9 @@ modded class SCR_BaseGameMode
 			KK_ReadFloat(context, "CoverRotate", m_fKK_CoverRotate);
 			KK_ReadFloat(context, "CoverRadius", m_fKK_CoverRadius);
 			KK_ReadFloat(context, "CoverRotateGap", m_fKK_CoverRotateGap);
+			int coverSeek = 0;
+			KK_ReadInt(context, "CoverSeek", coverSeek);
+			m_eKK_CoverSeek = coverSeek;
 			context.EndObject();
 		}
 
@@ -660,6 +670,7 @@ modded class SCR_BaseGameMode
 		context.WriteValue("CoverHandoff", m_fKK_CoverHandoff);
 		context.WriteValue("AttackEngage", m_bKK_AttackEngage);
 		context.WriteValue("AttackMedic", m_bKK_AttackMedic);
+		context.WriteValue("AttackDebug", m_bKK_AttackDebug);
 		context.WriteValue("AttackEngageInitial", m_fKK_AttackEngageInitial);
 		context.WriteValue("AttackEngageInterval", m_fKK_AttackEngageInterval);
 		context.WriteValue("AttackEngageRepeat", m_fKK_AttackEngageRepeat);
@@ -676,6 +687,7 @@ modded class SCR_BaseGameMode
 		context.WriteValue("CoverRotate", m_fKK_CoverRotate);
 		context.WriteValue("CoverRadius", m_fKK_CoverRadius);
 		context.WriteValue("CoverRotateGap", m_fKK_CoverRotateGap);
+		context.WriteValue("CoverSeek", (int)m_eKK_CoverSeek);
 		context.EndObject();
 
 		context.StartObject("Combat");
@@ -861,6 +873,11 @@ modded class SCR_BaseGameMode
 		return m_bKK_AttackMedic;
 	}
 
+	bool KK_GetAttackDebug()
+	{
+		return m_bKK_AttackDebug;
+	}
+
 	float KK_GetAttackEngageInitial()
 	{
 		return Math.Max(m_fKK_AttackEngageInitial, 0);
@@ -939,6 +956,14 @@ modded class SCR_BaseGameMode
 	float KK_GetCoverRotateGap()
 	{
 		return Math.Max(m_fKK_CoverRotateGap, 0);
+	}
+
+	KK_ECoverSeek KK_GetCoverSeek()
+	{
+		if (m_eKK_CoverSeek == KK_ECoverSeek.DESTINATION)
+			return KK_ECoverSeek.DESTINATION;
+
+		return KK_ECoverSeek.SITUATION;
 	}
 
 	float KK_GetGarrisonSearchRadius()
@@ -1231,6 +1256,7 @@ modded class SCR_BaseGameMode
 	void KK_SetCoverHandoff(float value) { m_fKK_CoverHandoff = value; }
 	void KK_SetAttackEngage(bool value) { m_bKK_AttackEngage = value; }
 	void KK_SetAttackMedic(bool value) { m_bKK_AttackMedic = value; }
+	void KK_SetAttackDebug(bool value) { m_bKK_AttackDebug = value; }
 	void KK_SetAttackEngageInitial(float value) { m_fKK_AttackEngageInitial = value; }
 	void KK_SetAttackEngageInterval(float value) { m_fKK_AttackEngageInterval = value; }
 	void KK_SetAttackEngageRepeat(float value) { m_fKK_AttackEngageRepeat = value; }
@@ -1247,6 +1273,13 @@ modded class SCR_BaseGameMode
 	void KK_SetCoverRotate(float value) { m_fKK_CoverRotate = value; }
 	void KK_SetCoverRadius(float value) { m_fKK_CoverRadius = value; }
 	void KK_SetCoverRotateGap(float value) { m_fKK_CoverRotateGap = value; }
+	void KK_SetCoverSeek(int value)
+	{
+		if (value == KK_ECoverSeek.DESTINATION)
+			m_eKK_CoverSeek = KK_ECoverSeek.DESTINATION;
+		else
+			m_eKK_CoverSeek = KK_ECoverSeek.SITUATION;
+	}
 	void KK_SetGarrisonSearchRadius(float value) { m_fKK_GarrisonSearchRadius = value; }
 	void KK_SetGarrisonArrivalRadius(float value) { m_fKK_GarrisonArrivalRadius = value; }
 	void KK_SetHoldRadius(float value) { m_fKK_HoldRadius = value; }
