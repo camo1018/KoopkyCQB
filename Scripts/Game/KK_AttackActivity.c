@@ -3440,10 +3440,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return true;
 	}
 
-	// Solid cover inside the take-cover radius. A building or other tall
-	// object beats a nearer road edge or curb. Hard cover may sit off the
-	// threat line. Soft cover stays on the threat side, and only if nothing
-	// harder was found. A wall he is already against is this spot.
+	// Solid cover inside the take-cover radius. A building or other object
+	// that blocks his chest beats a nearer road edge. The spot is on the
+	// side of that object the threat cannot see, so a fence behind him
+	// still counts. Soft cover stays on the threat side.
 	protected bool PickContactCover(
 		IEntity body,
 		out vector spot,
@@ -3497,23 +3497,37 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (kind <= 0)
 				continue;
 
-			// Buildings count beside him. A curb only counts toward the threat.
-			if (aimed)
+			// Road and ground only count toward the threat. A fence or
+			// building counts from any side.
+			if (aimed && kind < 2 && toward < 0.35)
+				continue;
+
+			vector candidate;
+			vector face = dir;
+			if (aimed && kind >= 2)
 			{
-				if (kind >= 3)
+				if (distance < 1.6 && toward > 0.2)
 				{
-					if (toward < -0.15)
+					candidate = OnNavmesh(origin);
+					face = toThreat;
+				}
+				else
+				{
+					vector hit = origin + (dir * distance);
+					hit[1] = origin[1];
+					candidate = OnNavmesh(hit - (toThreat * 1.35));
+					face = toThreat;
+					if (!CoverShields(candidate, toThreat))
 						continue;
 				}
-				else if (toward < 0.35)
-				{
-					continue;
-				}
+			}
+			else
+			{
+				candidate = CoverSpot(origin, dir, distance);
+				if (distance < 1.6 && kind >= 2)
+					candidate = OnNavmesh(origin);
 			}
 
-			vector candidate = CoverSpot(origin, dir, distance);
-			if (distance < 1.6 && kind >= 2)
-				candidate = OnNavmesh(origin);
 			if (SkipsCover(candidate))
 				continue;
 
@@ -3536,7 +3550,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			bestKind = kind;
 			best = distance;
-			bestDir = dir;
+			bestDir = face;
 			spot = candidate;
 			found = true;
 		}
@@ -3654,13 +3668,30 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (road || !lowEnt)
 				return 0;
 
-			return 1;
+			// Chest high and solid. A fence or low wall. He crouches here.
+			return 2;
 		}
 
 		if (road || !lowEnt)
 			return 1;
 
 		return 2;
+	}
+
+	// The candidate is in the lee. A short ray toward the threat has to
+	// meet the cover, or the spot is still in the open.
+	protected bool CoverShields(vector spot, vector toThreat)
+	{
+		IEntity hit;
+		float distance = RayCoverSegment(spot + Vector(0, 1.1, 0), toThreat, 2.5, hit);
+		if (distance < 0)
+			return false;
+
+		string material = m_CoverTrace.TraceMaterial;
+		if (CoverNameIsFoliage(hit, material) || CoverNameIsRoad(hit, material))
+			return false;
+
+		return true;
 	}
 
 	protected float RayCoverSegment(vector start, vector direction, float reach, out IEntity hitEnt)
