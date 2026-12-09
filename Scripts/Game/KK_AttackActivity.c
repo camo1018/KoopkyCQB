@@ -490,7 +490,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected float ThoughtTextSize(BaseWorld world, vector head)
 	{
 		vector cam[4];
-		if (!world.GetCurrentCamera(cam))
+		world.GetCurrentCamera(cam);
+		if (cam[3] == vector.Zero)
 			return 14;
 
 		float dist = vector.Distance(cam[3], head);
