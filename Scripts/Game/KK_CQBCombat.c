@@ -1485,7 +1485,7 @@ class KK_GarrisonHold
 		if (!body || !s_OrderedSpeed.Contains(body) || !OnCqbOrder(body))
 			return;
 
-		if (HealingNow(body) || IsPinned(body) || IsEngageStopped(body) || IsBoundSprint(body))
+		if (HealingNow(body) || IsPinned(body) || IsEngageStopped(body))
 			return;
 
 		AICharacterMovementComponent movement = AICharacterMovementComponent.Cast(
@@ -1493,6 +1493,15 @@ class KK_GarrisonHold
 		);
 		if (!movement)
 			return;
+
+		// A live target turns the speed node into a walk, including a
+		// backward strafe while he faces the threat. The dash stays a sprint.
+		if (IsBoundSprint(body) || IsCoverScramble(body))
+		{
+			if (movement.GetMovementTypeWanted() != EMovementType.SPRINT)
+				movement.SetMovementTypeWanted(EMovementType.SPRINT);
+			return;
+		}
 
 		EMovementType ordered = s_OrderedSpeed.Get(body);
 		if (movement.GetMovementTypeWanted() == ordered)
@@ -4275,6 +4284,17 @@ class KK_GarrisonHold
 		return true;
 	}
 
+	// He has already picked a cover spot. Retreat and observe walk him
+	// backward while he looks at the threat. The sprint is the move.
+	static bool CoverDashing(SCR_AIUtilityComponent utility)
+	{
+		if (!utility)
+			return false;
+
+		return IsCoverScramble(utility.m_OwnerEntity) ||
+			IsCoverScramble(utility.GetOwner());
+	}
+
 	// Set the moment a clear or garrison is selected, before a route exists.
 	protected static ref set<IEntity> s_OrderBehavior = new set<IEntity>();
 
@@ -6770,7 +6790,7 @@ class KK_GarrisonHold
 		return controller && controller.IsChangingItem();
 	}
 
-	protected static void ReleasePerceivedEnemy(IEntity body, bool cancelLook = true)
+	static void ReleasePerceivedEnemy(IEntity body, bool cancelLook = true)
 	{
 		if (!body || !s_PerceivedFire.Contains(body))
 			return;
@@ -14026,11 +14046,13 @@ modded class SCR_AICombatMoveLogicBase
 		// as well. A combat-move step is the strafe. The attack jog is
 		// the same: a leftover CRX or Reaper request must not steer it.
 		bool attackJog =
-			(KK_GarrisonHold.IsAdvancing(body) || KK_GarrisonHold.IsAdvancing(owner)) &&
-			!KK_GarrisonHold.IsCoverScramble(body) &&
-			!KK_GarrisonHold.IsCoverScramble(owner) &&
-			!KK_GarrisonHold.IsCoverApproach(body) &&
-			!KK_GarrisonHold.IsCoverApproach(owner);
+			KK_GarrisonHold.IsCoverScramble(body) ||
+			KK_GarrisonHold.IsCoverScramble(owner) ||
+			(
+				(KK_GarrisonHold.IsAdvancing(body) || KK_GarrisonHold.IsAdvancing(owner)) &&
+				!KK_GarrisonHold.IsCoverApproach(body) &&
+				!KK_GarrisonHold.IsCoverApproach(owner)
+			);
 		if (
 			(
 				KK_GarrisonHold.UseRoomCombat() &&
@@ -14140,7 +14162,7 @@ modded class SCR_AIAvoidCharacterBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility) || KK_GarrisonHold.CoverDashing(m_Utility))
 			return 0;
 
 		if (DoorFiring() || RunningToReloadNode() || BashingReload() || HeldInCover())
@@ -14190,7 +14212,7 @@ modded class SCR_AIThrowGrenadeToBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility) || KK_GarrisonHold.CoverDashing(m_Utility))
 			return 0;
 
 		if (
@@ -14214,7 +14236,7 @@ modded class SCR_AIRetreatWhileLookAtBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility) || KK_GarrisonHold.CoverDashing(m_Utility))
 			return 0;
 
 		if (
@@ -14244,7 +14266,7 @@ modded class SCR_AIRetreatFromTargetBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility) || KK_GarrisonHold.CoverDashing(m_Utility))
 			return 0;
 
 		return super.CustomEvaluate();
@@ -14255,7 +14277,7 @@ modded class SCR_AIObserveThreatSystemBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility) || KK_GarrisonHold.CoverDashing(m_Utility))
 			return 0;
 
 		return super.CustomEvaluate();
@@ -14343,7 +14365,7 @@ modded class SCR_AIMoveFromDangerBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility) || KK_GarrisonHold.CoverDashing(m_Utility))
 			return 0;
 
 		return super.CustomEvaluate();

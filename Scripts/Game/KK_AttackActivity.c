@@ -851,6 +851,29 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
+		// The step is on the books and he is standing. A failed move, or a
+		// goal on the far side of a wall, used to wait out the full reissue
+		// and then the long stuck timer. Put the jog back as soon as he stops.
+		bool standing = !KK_AgentMove.CrossingObstacle(agent) && FlatSpeed(agent) <= 0.35;
+		if (
+			standing &&
+			mover.m_fStillSince > 0 &&
+			now - mover.m_fStillSince >= 1500
+		)
+		{
+			NudgeAgent(agent, pair, mover, speed, now);
+			return;
+		}
+
+		if (
+			standing &&
+			now - mover.m_fLastOrderAt >= 400
+		)
+		{
+			IssueAgent(agent, pair, mover, speed, now);
+			return;
+		}
+
 		if (now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
 			IssueAgent(agent, pair, mover, speed, now);
 		else
@@ -885,7 +908,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		mover.m_iNudges++;
 		mover.m_fStillSince = now;
 
-		if (mover.m_iNudges >= 3)
+		if (mover.m_iNudges >= 2)
 		{
 			mover.m_fProgressBoost = mover.m_fProgressBoost + StepLength();
 			mover.m_bHasGoal = false;
@@ -3522,16 +3545,22 @@ class KK_AttackActivity : SCR_AIActivityBase
 		KK_GarrisonHold.ReleaseEngageFeet(agent);
 		KK_GarrisonHold.SetPinned(body, false);
 		KK_GarrisonHold.SetCoverApproach(body, true);
-		SetCrouch(agent, false);
+		SetContactStance(agent, ECharacterStance.STAND);
+		// Facing the threat turns the dash into a backward walk. The
+		// rifle comes down and the sprint is put back on every pass,
+		// not only when the order is reissued.
+		KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
+		KK_GarrisonHold.ReleaseCombatAim(agent);
+		ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
+		SetWeapon(agent, false);
+		KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
+		SnapSprintLook(agent, spot);
 
 		bool due = !ordered ||
 			now - m_mContactOrder.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
 		if (!due)
 			return true;
 
-		// Above the attack, so the sprint to the wall is the behavior.
-		// Clear the enemy move first, or the step runs along his facing.
-		KK_GarrisonHold.ReleaseCombatAim(agent);
 		if (m_mPostIndex.Contains(agent))
 		{
 			IEntity door;
@@ -3552,10 +3581,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			agent,
 			spot,
 			m_mSoloHandlers,
-			KK_AgentMove.SprintPriorityLevel(),
+			KK_AgentMove.EnterBuildingPriorityLevel(),
 			EMovementType.SPRINT
 		);
-		ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
 		m_mContactOrder.Set(agent, now);
 		return true;
 	}
