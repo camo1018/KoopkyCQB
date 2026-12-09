@@ -14025,6 +14025,12 @@ modded class SCR_AICombatMoveLogicBase
 		// The route is the move for the whole clear or garrison, outside
 		// as well. A combat-move step is the strafe. The attack jog is
 		// the same: a leftover CRX or Reaper request must not steer it.
+		bool attackJog =
+			(KK_GarrisonHold.IsAdvancing(body) || KK_GarrisonHold.IsAdvancing(owner)) &&
+			!KK_GarrisonHold.IsCoverScramble(body) &&
+			!KK_GarrisonHold.IsCoverScramble(owner) &&
+			!KK_GarrisonHold.IsCoverApproach(body) &&
+			!KK_GarrisonHold.IsCoverApproach(owner);
 		if (
 			(
 				KK_GarrisonHold.UseRoomCombat() &&
@@ -14033,17 +14039,19 @@ modded class SCR_AICombatMoveLogicBase
 					KK_GarrisonHold.OrderOwnsBehavior(owner)
 				)
 			) ||
-			(
-				(KK_GarrisonHold.IsAdvancing(body) || KK_GarrisonHold.IsAdvancing(owner)) &&
-				!KK_GarrisonHold.IsCoverScramble(body) &&
-				!KK_GarrisonHold.IsCoverScramble(owner) &&
-				!KK_GarrisonHold.IsCoverApproach(body) &&
-				!KK_GarrisonHold.IsCoverApproach(owner)
-			)
+			attackJog
 		)
 		{
 			if (m_State && m_State.IsExecutingRequest())
 				m_State.CancelRequest();
+
+			// A later speed node walks a man who still has a target.
+			// Put the ordered jog back on the same pass.
+			if (attackJog)
+			{
+				KK_GarrisonHold.RestoreOrderedSpeed(body);
+				KK_GarrisonHold.RestoreOrderedSpeed(owner);
+			}
 
 			return ENodeResult.RUNNING;
 		}

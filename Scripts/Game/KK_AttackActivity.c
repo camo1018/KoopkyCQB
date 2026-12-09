@@ -2784,33 +2784,30 @@ class KK_AttackActivity : SCR_AIActivityBase
 				}
 
 				m_mDoors.Set(agent, door);
+				// The rally was still a low-priority move. A leftover
+				// attack kept the body, so he stood or crept. Reassert
+				// the jog every pass, not only when the order is reissued.
+				KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
 				bool due = !m_mRegroupAt.Contains(agent) ||
 					now - m_mRegroupAt.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
-				if (!due)
-					continue;
+				if (due)
+				{
+					KK_GarrisonHold.LeanToward(agent, vector.Zero);
+					SetCrouch(agent, false);
+					KK_AgentMove.Issue(
+						this,
+						m_Group,
+						agent,
+						slot,
+						m_mSoloHandlers,
+						KK_AgentMove.EnterBuildingPriorityLevel(),
+						EMovementType.RUN
+					);
+					ApplyWeaponForSpeed(agent, EMovementType.RUN);
+					m_mRegroupAt.Set(agent, now);
+				}
 
-				KK_GarrisonHold.ReleaseEngageFeet(agent);
-				KK_GarrisonHold.SetPinned(body, false);
-				KK_GarrisonHold.LeanToward(agent, vector.Zero);
-				SetCrouch(agent, false);
-				// The contact strafe is still the move. Left on, the run
-				// to the lead is that slow aimed step.
-				KK_GarrisonHold.ReleaseCombatAim(agent);
-				KK_AgentMove.Issue(
-					this,
-					m_Group,
-					agent,
-					slot,
-					m_mSoloHandlers,
-					KK_AgentMove.AbsolutePriorityLevel(),
-					EMovementType.RUN
-				);
-				ApplyWeaponForSpeed(agent, EMovementType.RUN);
-				// Leaving the cover sprint unlocks combat movement.
-				// Hold that shut for the jog, or the strafe comes back
-				// and he walks the slot.
-				KK_GarrisonHold.LockSprintMove(body, true);
-				m_mRegroupAt.Set(agent, now);
+				FreeAdvanceFeet(agent);
 				continue;
 			}
 
