@@ -4248,6 +4248,33 @@ class KK_GarrisonHold
 			OrderOwnsBehavior(utility.GetOwner());
 	}
 
+	// The attack jog is the move. CRX and Reaper keep a selected target
+	// or a hot sector after the fight, and their attack, observe, and
+	// retreat then walk him or hold him. A plant and a cover run are not
+	// this: those still belong to the fight.
+	static bool AttackStepping(SCR_AIUtilityComponent utility)
+	{
+		if (!utility)
+			return false;
+
+		if (!IsAdvancing(utility.m_OwnerEntity) && !IsAdvancing(utility.GetOwner()))
+			return false;
+
+		if (IsPinned(utility.m_OwnerEntity) || IsPinned(utility.GetOwner()))
+			return false;
+
+		if (IsEngageStopped(utility.m_OwnerEntity) || IsEngageStopped(utility.GetOwner()))
+			return false;
+
+		if (IsCoverScramble(utility.m_OwnerEntity) || IsCoverScramble(utility.GetOwner()))
+			return false;
+
+		if (IsCoverApproach(utility.m_OwnerEntity) || IsCoverApproach(utility.GetOwner()))
+			return false;
+
+		return true;
+	}
+
 	// Set the moment a clear or garrison is selected, before a route exists.
 	protected static ref set<IEntity> s_OrderBehavior = new set<IEntity>();
 
@@ -13996,12 +14023,22 @@ modded class SCR_AICombatMoveLogicBase
 		}
 
 		// The route is the move for the whole clear or garrison, outside
-		// as well. A combat-move step is the strafe.
+		// as well. A combat-move step is the strafe. The attack jog is
+		// the same: a leftover CRX or Reaper request must not steer it.
 		if (
-			KK_GarrisonHold.UseRoomCombat() &&
 			(
-				KK_GarrisonHold.OrderOwnsBehavior(body) ||
-				KK_GarrisonHold.OrderOwnsBehavior(owner)
+				KK_GarrisonHold.UseRoomCombat() &&
+				(
+					KK_GarrisonHold.OrderOwnsBehavior(body) ||
+					KK_GarrisonHold.OrderOwnsBehavior(owner)
+				)
+			) ||
+			(
+				(KK_GarrisonHold.IsAdvancing(body) || KK_GarrisonHold.IsAdvancing(owner)) &&
+				!KK_GarrisonHold.IsCoverScramble(body) &&
+				!KK_GarrisonHold.IsCoverScramble(owner) &&
+				!KK_GarrisonHold.IsCoverApproach(body) &&
+				!KK_GarrisonHold.IsCoverApproach(owner)
 			)
 		)
 		{
@@ -14095,7 +14132,7 @@ modded class SCR_AIAvoidCharacterBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
 			return 0;
 
 		if (DoorFiring() || RunningToReloadNode() || BashingReload() || HeldInCover())
@@ -14145,7 +14182,7 @@ modded class SCR_AIThrowGrenadeToBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
 			return 0;
 
 		if (
@@ -14169,7 +14206,7 @@ modded class SCR_AIRetreatWhileLookAtBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
 			return 0;
 
 		if (
@@ -14199,7 +14236,7 @@ modded class SCR_AIRetreatFromTargetBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
 			return 0;
 
 		return super.CustomEvaluate();
@@ -14210,7 +14247,7 @@ modded class SCR_AIObserveThreatSystemBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
 			return 0;
 
 		return super.CustomEvaluate();
@@ -14298,7 +14335,7 @@ modded class SCR_AIMoveFromDangerBehavior
 {
 	override float CustomEvaluate()
 	{
-		if (KK_GarrisonHold.ClearerPushing(m_Utility))
+		if (KK_GarrisonHold.ClearerPushing(m_Utility) || KK_GarrisonHold.AttackStepping(m_Utility))
 			return 0;
 
 		return super.CustomEvaluate();
@@ -15053,6 +15090,8 @@ modded class SCR_AIMoveIndividuallyBehavior
 		if (
 			KK_GarrisonHold.IsBoundSprint(m_Utility.m_OwnerEntity) ||
 			KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner()) ||
+			KK_GarrisonHold.IsAdvancing(m_Utility.m_OwnerEntity) ||
+			KK_GarrisonHold.IsAdvancing(m_Utility.GetOwner()) ||
 			(
 				KK_GarrisonHold.UseRoomCombat() &&
 				(

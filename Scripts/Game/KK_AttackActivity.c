@@ -857,6 +857,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		{
 			KK_AgentMove.SetWantedSpeed(agent, speed);
 			ApplyWeaponForSpeed(agent, speed);
+			if (speed == EMovementType.RUN || speed == EMovementType.WALK)
+				FreeAdvanceFeet(agent);
 			if (speed == EMovementType.SPRINT && KK_GarrisonHold.IsBoundSprint(agent))
 			{
 				vector axis;
@@ -932,7 +934,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		vector right;
 		BuildAxis(axis, right);
 
-		float priority = KK_AgentMove.PRIORITY_LEVEL;
+		// Above attack, avoid, retreat, and danger. CRX and Reaper reuse
+		// those bands for a leftover target, and the plain move loses.
+		float priority = KK_AgentMove.EnterBuildingPriorityLevel();
 		if (IsTakeCover() && speed == EMovementType.SPRINT)
 			priority = KK_AgentMove.SprintPriorityLevel();
 		else if (IsTakeCover())
@@ -955,9 +959,30 @@ class KK_AttackActivity : SCR_AIActivityBase
 		);
 		SetCrouch(agent, false);
 		ApplyWeaponForSpeed(agent, speed);
+		// A sprint already locks the combat steer. A jog does not, and the
+		// last fight keeps walking him, or holding him, off this step.
+		if (speed == EMovementType.RUN || speed == EMovementType.WALK)
+			FreeAdvanceFeet(agent);
 		if (speed == EMovementType.SPRINT)
 			SnapSprintLook(agent, goal);
 		mover.m_fLastOrderAt = now;
+	}
+
+	// The step is the move. Stand him, give the speed back, and keep the
+	// combat steer from replacing the jog. A prone plant never rises
+	// through SetCrouch, which only tracks crouch against stand.
+	protected void FreeAdvanceFeet(notnull AIAgent agent)
+	{
+		IEntity body = agent.GetControlledEntity();
+		if (!body)
+			return;
+
+		SetContactStance(agent, ECharacterStance.STAND);
+		KK_GarrisonHold.SetPinned(body, false);
+		KK_GarrisonHold.ReleaseEngageFeet(agent);
+		KK_GarrisonHold.ReleaseHealHold(body);
+		KK_GarrisonHold.ReleaseCombatAim(agent);
+		KK_GarrisonHold.LockSprintMove(body, true);
 	}
 
 	// Crouch first. The stance change puts the rifle down, so the raise
@@ -969,6 +994,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		CancelAgent(agent);
 		KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
+		if (agent.GetControlledEntity())
+			KK_GarrisonHold.LockSprintMove(agent.GetControlledEntity(), false);
 		SetCrouch(agent, true);
 		ApplyWeaponForSpeed(agent, EMovementType.IDLE);
 		KK_GarrisonHold.RaiseAfterSprint(agent);
@@ -1748,7 +1775,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		BuildAxis(axis, right);
 
 		int slot = 0;
-		float priority = KK_AgentMove.PRIORITY_LEVEL;
+		// Above attack, avoid, retreat, and danger. CRX and Reaper reuse
+		// those bands for a leftover target, and the plain move loses.
+		float priority = KK_AgentMove.EnterBuildingPriorityLevel();
 		if (IsTakeCover() && speed == EMovementType.SPRINT)
 			priority = KK_AgentMove.SprintPriorityLevel();
 		else if (IsTakeCover())
@@ -3312,6 +3341,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		IEntity body = agent.GetControlledEntity();
 		if (!body)
 			return true;
+
+		// The jog locked the combat steer. Cover and the plant need it.
+		KK_GarrisonHold.LockSprintMove(body, false);
 
 		vector spot;
 		bool have = m_mContactCover.Contains(agent);
