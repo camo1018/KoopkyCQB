@@ -190,33 +190,8 @@ class KK_AgentMove
 		if (CrossingObstacle(agent))
 			return;
 
-		AICharacterMovementComponent movement =
-			AICharacterMovementComponent.Cast(
-				agent.FindComponent(AICharacterMovementComponent)
-			);
-
-		if (!movement)
-		{
-			IEntity controlledEntity = agent.GetControlledEntity();
-			if (!controlledEntity)
-				return;
-
-			movement = AICharacterMovementComponent.Cast(
-				controlledEntity.FindComponent(
-					AICharacterMovementComponent
-				)
-			);
-		}
-
-		if (!movement)
-			return;
-
 		KK_GarrisonHold.NoteOrderedSpeed(agent, movementType);
-
-		if (movement.GetMovementTypeWanted() == movementType)
-			return;
-
-		movement.SetMovementTypeWanted(movementType);
+		KK_GarrisonHold.SyncFeet(agent);
 	}
 
 	// A hop and a climb are the same command. It stays up through the

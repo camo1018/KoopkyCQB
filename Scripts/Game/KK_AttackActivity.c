@@ -5992,11 +5992,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (apart > 2.5)
 		{
 			m_bMedicHeld = false;
-			CharacterControllerComponent walking = CharacterControllerComponent.Cast(
-				medicBody.FindComponent(CharacterControllerComponent)
-			);
-			if (walking)
-				walking.OverrideMaxSpeed(1);
+			KK_GarrisonHold.SetMedicHold(medicBody, false);
 
 			if (now - m_fMedicOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
 			{
@@ -6022,12 +6018,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_bMedicHeld = true;
 		}
 
-		CharacterControllerComponent stopped = CharacterControllerComponent.Cast(
-			medicBody.FindComponent(CharacterControllerComponent)
-		);
-		if (stopped)
-			stopped.OverrideMaxSpeed(0);
-
+		KK_GarrisonHold.SetMedicHold(medicBody, true);
 		KK_GarrisonHold.TryMedicTreat(medic, patient);
 	}
 
@@ -6111,15 +6102,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent || KK_GarrisonHold.HealingNow(agent))
 			return;
 
-		IEntity body = agent.GetControlledEntity();
-		if (!body)
-			return;
-
-		CharacterControllerComponent controller = CharacterControllerComponent.Cast(
-			body.FindComponent(CharacterControllerComponent)
-		);
-		if (controller)
-			controller.OverrideMaxSpeed(1);
+		KK_GarrisonHold.SetMedicHold(agent, false);
 	}
 
 	protected void HoldPatient(AIAgent patient)

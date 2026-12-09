@@ -1459,13 +1459,7 @@ class KK_GarrisonHold
 			return;
 
 		s_OrderedSpeed.Remove(body);
-
-		AICharacterMovementComponent movement =
-			AICharacterMovementComponent.Cast(
-				body.FindComponent(AICharacterMovementComponent)
-			);
-		if (movement)
-			movement.SetMovementTypeWanted(EMovementType.RUN);
+		SyncFeet(body, true, EMovementType.RUN);
 	}
 
 	static void NoteOrderedSpeed(IEntity soldier, EMovementType movementType)
@@ -1477,16 +1471,32 @@ class KK_GarrisonHold
 		s_OrderedSpeed.Set(body, movementType);
 	}
 
-	// The speed node runs after the order and aims a live target into a walk.
-	// A stop, a bandage, and a sprint already own the feet.
-	static void RestoreOrderedSpeed(IEntity soldier)
+	// Single resolver for max-speed locks and wanted movement speed.
+	// Priority: hard stops > urgent dashes > ordered speed > optional fallback.
+	static void SyncFeet(
+		IEntity soldier,
+		bool useFallback = false,
+		EMovementType fallback = EMovementType.RUN)
 	{
 		IEntity body = CharacterBody(soldier);
-		if (!body || !s_OrderedSpeed.Contains(body) || !OnCqbOrder(body))
+		if (!body)
 			return;
 
-		if (HealingNow(body) || IsPinned(body) || IsEngageStopped(body))
-			return;
+		bool hardStop =
+			IsPinned(body) ||
+			IsEngageStopped(body) ||
+			s_HealFootLock.Contains(body) ||
+			HealGesturePlaying(body) ||
+			s_MedicFootLock.Contains(body);
+
+		CharacterControllerComponent controller = Controller(body);
+		if (controller)
+		{
+			if (hardStop)
+				controller.OverrideMaxSpeed(0);
+			else
+				controller.OverrideMaxSpeed(1);
+		}
 
 		AICharacterMovementComponent movement = AICharacterMovementComponent.Cast(
 			body.FindComponent(AICharacterMovementComponent)
@@ -1494,20 +1504,56 @@ class KK_GarrisonHold
 		if (!movement)
 			return;
 
-		// A live target turns the speed node into a walk, including a
-		// backward strafe while he faces the threat. The dash stays a sprint.
-		if (IsBoundSprint(body) || IsCoverScramble(body))
+		EMovementType wanted;
+		bool haveWanted = false;
+		if (hardStop)
 		{
-			if (movement.GetMovementTypeWanted() != EMovementType.SPRINT)
-				movement.SetMovementTypeWanted(EMovementType.SPRINT);
-			return;
+			wanted = EMovementType.IDLE;
+			haveWanted = true;
+		}
+		else if (IsBoundSprint(body) || IsCoverScramble(body))
+		{
+			wanted = EMovementType.SPRINT;
+			haveWanted = true;
+		}
+		else if (s_OrderedSpeed.Contains(body))
+		{
+			wanted = s_OrderedSpeed.Get(body);
+			haveWanted = true;
+		}
+		else if (useFallback)
+		{
+			wanted = fallback;
+			haveWanted = true;
 		}
 
-		EMovementType ordered = s_OrderedSpeed.Get(body);
-		if (movement.GetMovementTypeWanted() == ordered)
+		if (haveWanted && movement.GetMovementTypeWanted() != wanted)
+			movement.SetMovementTypeWanted(wanted);
+	}
+
+	static void SetMedicHold(IEntity soldier, bool held)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
 			return;
 
-		movement.SetMovementTypeWanted(ordered);
+		if (held)
+			s_MedicFootLock.Insert(body);
+		else
+			s_MedicFootLock.RemoveItem(body);
+
+		SyncFeet(body);
+	}
+
+	// The speed node runs after the order and aims a live target into a walk.
+	// A stop, a bandage, and a sprint already own the feet.
+	static void RestoreOrderedSpeed(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || !OnCqbOrder(body))
+			return;
+
+		SyncFeet(body);
 	}
 
 	// A new clear or garrison. The last fight in this house is over unless
@@ -4321,6 +4367,9 @@ class KK_GarrisonHold
 
 	protected static ref set<IEntity> s_HealGestureSeen = new set<IEntity>();
 
+	// Speed lock held while an attack medic is standing over a patient.
+	protected static ref set<IEntity> s_MedicFootLock = new set<IEntity>();
+
 	protected static ref set<IEntity> s_HealFootLock = new set<IEntity>();
 
 	// Speed the order last asked for. The movement-speed node writes a walk
@@ -4928,17 +4977,9 @@ class KK_GarrisonHold
 		// The plant end writes full speed every refresh. The lock has to
 		// be put back, or a hurt man keeps walking the order.
 		if (controller)
-		{
 			s_HealFootLock.Insert(body);
-			controller.OverrideMaxSpeed(0);
-		}
 
-		AICharacterMovementComponent movement =
-			AICharacterMovementComponent.Cast(
-				body.FindComponent(AICharacterMovementComponent)
-			);
-		if (movement)
-			movement.SetMovementTypeWanted(EMovementType.IDLE);
+		SyncFeet(body);
 	}
 
 	static void ReleaseHealHold(IEntity soldier)
@@ -4948,21 +4989,7 @@ class KK_GarrisonHold
 			return;
 
 		s_HealFootLock.RemoveItem(body);
-		if (IsPinned(body) || IsEngageStopped(body))
-			return;
-
-		CharacterControllerComponent controller = Controller(body);
-		if (controller)
-			controller.OverrideMaxSpeed(1);
-
-		// The hold left idle speed. Put a run back so he is not stuck
-		// after the bandage, including a hold that should not have started.
-		AICharacterMovementComponent movement =
-			AICharacterMovementComponent.Cast(
-				body.FindComponent(AICharacterMovementComponent)
-			);
-		if (movement)
-			movement.SetMovementTypeWanted(EMovementType.RUN);
+		SyncFeet(body, true, EMovementType.RUN);
 	}
 
 	// A bandage needs the hands. Drawing the gun, or holding it up,
@@ -6326,16 +6353,7 @@ class KK_GarrisonHold
 		else
 			s_EngageStop.RemoveItem(body);
 
-		CharacterControllerComponent controller = Controller(body);
-		if (!controller)
-			return;
-
-		// A cover pin stays put. A bandage does too: ending the plant
-		// would otherwise put the walk back while he is still bleeding.
-		if (stop || IsPinned(body) || s_HealFootLock.Contains(body) || HealingNow(body))
-			controller.OverrideMaxSpeed(0);
-		else
-			controller.OverrideMaxSpeed(1);
+		SyncFeet(body);
 	}
 
 	// The cover walk at the point. Engage had locked his feet on the threat.
@@ -6648,12 +6666,8 @@ class KK_GarrisonHold
 		message.SetReceiver(agent);
 		utility.m_Mailbox.RequestBroadcast(message, agent);
 
-		AICharacterMovementComponent movement =
-			AICharacterMovementComponent.Cast(
-				body.FindComponent(AICharacterMovementComponent)
-			);
-		if (movement)
-			movement.SetMovementTypeWanted(EMovementType.RUN);
+		NoteOrderedSpeed(body, EMovementType.RUN);
+		SyncFeet(body);
 
 		s_AttackReloadGoal.Set(body, goal);
 		s_AttackReloadAt.Set(body, now);
@@ -13718,29 +13732,7 @@ class KK_GarrisonHold
 
 	protected static void WriteFootLock(IEntity soldier, bool locked)
 	{
-		CharacterControllerComponent controller = Controller(soldier);
-		if (controller)
-		{
-			// A cover pin and the close-range plant both stop him. Letting
-			// the pin go was writing full speed back while the plant was
-			// still on, so the log said he had stopped and he kept walking.
-			bool held = locked ||
-				IsEngageStopped(soldier) ||
-				s_HealFootLock.Contains(soldier) ||
-				HealingNow(soldier);
-			if (held)
-				controller.OverrideMaxSpeed(0);
-			else
-				controller.OverrideMaxSpeed(1);
-		}
-
-		AICharacterMovementComponent movement =
-			AICharacterMovementComponent.Cast(
-				soldier.FindComponent(AICharacterMovementComponent)
-			);
-
-		if (movement && locked)
-			movement.SetMovementTypeWanted(EMovementType.IDLE);
+		SyncFeet(soldier);
 	}
 
 	protected static void EnsureSpeedReleaseTick()
@@ -13772,18 +13764,15 @@ class KK_GarrisonHold
 				continue;
 			}
 
-			WriteFootLock(soldier, false);
 			if (IsDown(soldier))
+			{
+				SyncFeet(soldier);
 				continue;
+			}
 
 			// The hold left idle speed. A new order issued while he was down
 			// did not replace it, so he can walk again once he is up.
-			AICharacterMovementComponent movement =
-				AICharacterMovementComponent.Cast(
-					soldier.FindComponent(AICharacterMovementComponent)
-				);
-			if (movement)
-				movement.SetMovementTypeWanted(EMovementType.RUN);
+			SyncFeet(soldier, true, EMovementType.RUN);
 
 			if (releaseIndex >= 0)
 				s_SpeedRelease.Remove(releaseIndex);
@@ -15170,13 +15159,7 @@ modded class SCR_AIMoveIndividuallyBehavior
 		if (!body)
 			return true;
 
-		AICharacterMovementComponent movement =
-			AICharacterMovementComponent.Cast(
-				body.FindComponent(AICharacterMovementComponent)
-			);
-		if (movement)
-			movement.SetMovementTypeWanted(EMovementType.IDLE);
-
+		KK_GarrisonHold.SyncFeet(body);
 		return true;
 	}
 
