@@ -3506,20 +3506,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 			vector face = dir;
 			if (aimed && kind >= 2)
 			{
-				if (distance < 1.6 && toward > 0.2)
-				{
-					candidate = OnNavmesh(origin);
-					face = toThreat;
-				}
-				else
-				{
-					vector hit = origin + (dir * distance);
-					hit[1] = origin[1];
-					candidate = OnNavmesh(hit - (toThreat * 1.35));
-					face = toThreat;
-					if (!CoverShields(candidate, toThreat))
-						continue;
-				}
+				vector hit = origin + (dir * distance);
+				hit[1] = origin[1];
+				face = toThreat;
+				if (!LeeSpot(origin, hit, toThreat, candidate))
+					continue;
 			}
 			else
 			{
@@ -3676,6 +3667,49 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return 1;
 
 		return 2;
+	}
+
+	// A point just past the face, away from the threat. A snap back onto
+	// the face the threat can see is rejected. A step to either side
+	// catches the corner when the straight point falls inside the building.
+	protected bool LeeSpot(vector origin, vector hit, vector toThreat, out vector spot)
+	{
+		spot = origin;
+		vector side = Vector(-toThreat[2], 0, toThreat[0]);
+		bool found = false;
+		float best = 0;
+
+		for (int i = 0; i < 6; i++)
+		{
+			float back = 1.35;
+			float slide = 0;
+			if (i == 1 || i == 4 || i == 5)
+				back = 3.2;
+			if (i == 2 || i == 4)
+				slide = 2.5;
+			if (i == 3 || i == 5)
+				slide = -2.5;
+
+			vector raw = hit - (toThreat * back) + (side * slide);
+			raw[1] = origin[1];
+			vector candidate = OnNavmesh(raw);
+			vector fromHit = candidate - hit;
+			fromHit[1] = 0;
+			if (vector.Dot(fromHit, toThreat) > 0.4)
+				continue;
+			if (!CoverShields(candidate, toThreat))
+				continue;
+
+			float run = FlatDistance(origin, candidate);
+			if (found && run >= best)
+				continue;
+
+			best = run;
+			spot = candidate;
+			found = true;
+		}
+
+		return found;
 	}
 
 	// The candidate is in the lee. A short ray toward the threat has to
