@@ -3237,7 +3237,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (agent && m_WasContact.Contains(agent))
 			{
 				m_WasContact.RemoveItem(agent);
-				m_mSeenAt.Remove(agent);
 				m_mContactCover.Remove(agent);
 				m_mContactWall.Remove(agent);
 				m_mContactKind.Remove(agent);
@@ -3536,7 +3535,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float best = -1;
 		int bestKind = 0;
 		bool found = false;
-		bool sawSolid = false;
 		vector bestDir;
 		vector origin = body.GetOrigin();
 		vector toThreat = vector.Zero;
@@ -3565,12 +3563,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (kind <= 0)
 				continue;
 
-			// Road and ground only count toward the threat, and only when
-			// nothing solid was in reach. A fence or building counts
-			// from any side.
-			if (kind >= 2)
-				sawSolid = true;
-			if (aimed && kind < 2 && (toward < 0.35 || sawSolid))
+			// Road and ground only count toward the threat. A fence or
+			// building counts from any side. A solid spot still wins
+			// by rank when one was actually accepted.
+			if (aimed && kind < 2 && toward < 0.35)
 				continue;
 
 			vector candidate;
@@ -3616,9 +3612,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 			spot = candidate;
 			found = true;
 		}
-
-		if (found && aimed && sawSolid && bestKind < 2)
-			found = false;
 
 		if (found)
 		{
@@ -3766,7 +3759,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			vector raw = hit - (toThreat * back) + (side * slide);
 			raw[1] = origin[1];
-			vector candidate = OnNavmesh(raw);
+			vector candidate;
+			if (!m_Pathfinding || !m_Pathfinding.GetClosestPositionOnNavmesh(raw, Vector(2, 2, 2), candidate))
+				continue;
 			vector fromHit = candidate - hit;
 			fromHit[1] = 0;
 			if (vector.Dot(fromHit, toThreat) > 0.4)
@@ -3791,10 +3786,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected bool CoverShields(vector spot, vector toThreat)
 	{
 		IEntity hit;
-		// A step forward, so a start buried in the wall is not a hit.
-		vector start = spot + Vector(0, 1.1, 0) + (toThreat * 0.5);
-		float distance = RayCoverSegment(start, toThreat, 2.2, hit);
-		if (distance < 0.35)
+		// A short step forward, so a start buried in the wall is not a hit.
+		// Long enough to reach a spot 3.2 m back from the face.
+		vector start = spot + Vector(0, 1.1, 0) + (toThreat * 0.2);
+		float distance = RayCoverSegment(start, toThreat, 3.5, hit);
+		if (distance < 0.15)
 			return false;
 
 		string material = m_CoverTrace.TraceMaterial;
