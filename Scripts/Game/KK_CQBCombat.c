@@ -4538,14 +4538,14 @@ class KK_GarrisonHold
 		if (s_NextHealAt.Contains(body) && now < s_NextHealAt.Get(body))
 			return;
 
-		HoldForHeal(body);
-
 		CharacterControllerComponent controller = Controller(body);
 		if (!controller)
 			return;
 
 		// The gesture will not start while the rifle is up, a swap is
-		// playing, or he is still in the run. Wait for those to finish.
+		// playing, or he is still in the run. Locking his feet first
+		// left the speed at zero, and the attack step kept the rifle
+		// up, so he never walked and the bandage never started.
 		if (
 			controller.IsWeaponRaised() ||
 			controller.IsWeaponADS() ||
@@ -4555,8 +4555,11 @@ class KK_GarrisonHold
 			controller.IsUsingItem()
 		)
 		{
+			ReleaseHealHold(body);
 			return;
 		}
+
+		HoldForHeal(body);
 
 		IEntity item = FindMedicalItem(body);
 		if (!item)
@@ -4882,6 +4885,12 @@ class KK_GarrisonHold
 	// True while he should be bandaging, or a gesture is already playing.
 	// An empty inventory does not count, or he would stand in the pose
 	// with nothing to use.
+	static bool HealGesturePlaying(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		return body && s_HealGestureItem.Contains(body);
+	}
+
 	static bool HealingNow(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
@@ -13712,7 +13721,14 @@ class KK_GarrisonHold
 		CharacterControllerComponent controller = Controller(soldier);
 		if (controller)
 		{
-			if (locked)
+			// A cover pin and the close-range plant both stop him. Letting
+			// the pin go was writing full speed back while the plant was
+			// still on, so the log said he had stopped and he kept walking.
+			bool held = locked ||
+				IsEngageStopped(soldier) ||
+				s_HealFootLock.Contains(soldier) ||
+				HealingNow(soldier);
+			if (held)
 				controller.OverrideMaxSpeed(0);
 			else
 				controller.OverrideMaxSpeed(1);
@@ -15354,13 +15370,21 @@ modded class SCR_AICharacterSetMovementSpeed
 		if (owner)
 			body = owner.GetControlledEntity();
 
-		if (KK_GarrisonHold.HealingNow(body) || KK_GarrisonHold.HealingNow(owner))
+		if (KK_GarrisonHold.HealGesturePlaying(body) || KK_GarrisonHold.HealGesturePlaying(owner))
 		{
 			IEntity healer = body;
 			if (!healer)
 				healer = owner;
 			KK_GarrisonHold.HoldForHeal(healer);
 			return result;
+		}
+
+		if (KK_GarrisonHold.HealingNow(body) || KK_GarrisonHold.HealingNow(owner))
+		{
+			IEntity healer = body;
+			if (!healer)
+				healer = owner;
+			KK_GarrisonHold.ReleaseHealHold(healer);
 		}
 
 		KK_GarrisonHold.RestoreOrderedSpeed(body);

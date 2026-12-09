@@ -826,8 +826,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		if (AgentDoor(agent, mover.m_vGoal))
 		{
-			mover.m_fStillSince = now;
-			return;
+			// The door is asked. While he is walking up to it, that is not
+			// a stall. Standing in the frame used to reset this clock
+			// forever, so the step never came back.
+			if (FlatSpeed(agent) > 0.35)
+			{
+				mover.m_fStillSince = now;
+				return;
+			}
 		}
 
 		vector origin = body.GetOrigin();
