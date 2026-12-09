@@ -100,6 +100,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref map<AIAgent, int> m_mContactKind = new map<AIAgent, int>();
 	protected ref map<AIAgent, float> m_mContactOrder = new map<AIAgent, float>();
 	protected ref set<AIAgent> m_WasContact = new set<AIAgent>();
+	// Last time this man could see his target. Lost sight uses the out-of-sight wait.
+	protected ref map<AIAgent, float> m_mSeenAt = new map<AIAgent, float>();
 	protected ref set<AIAgent> m_CoverRotating = new set<AIAgent>();
 	protected ref map<AIAgent, float> m_mRegroupAt = new map<AIAgent, float>();
 	protected ref map<AIAgent, float> m_mCoverHold = new map<AIAgent, float>();
@@ -2818,20 +2820,67 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return lead;
 	}
 
-	// A living target, a heard shot, or an engage contact. Take cover
-	// keeps its own plant and does not come through here.
+	// A living target, a heard shot, or an engage contact. Once he has
+	// gone the out-of-sight time without seeing that target, the push
+	// starts again. Take cover keeps its own plant and does not come through here.
 	protected bool SoldierContact(AIAgent agent)
 	{
 		if (!agent || IsTakeCover() || !KK_GarrisonHold.AttackEngageEnabled())
 			return false;
 
-		if (HasCombatTarget(agent))
-			return true;
+		bool contact = HasCombatTarget(agent);
+		if (!contact && KK_GarrisonHold.PerceivedFireActive(agent))
+			contact = true;
+		if (!contact && KK_GarrisonHold.EngageContactOpen(agent))
+			contact = true;
 
-		if (KK_GarrisonHold.PerceivedFireActive(agent))
-			return true;
+		if (!contact)
+		{
+			m_mSeenAt.Remove(agent);
+			return false;
+		}
 
-		return KK_GarrisonHold.EngageContactOpen(agent);
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+
+		if (SeesCurrentTarget(agent))
+		{
+			m_mSeenAt.Set(agent, now);
+			return true;
+		}
+
+		if (!m_mSeenAt.Contains(agent))
+			m_mSeenAt.Set(agent, now);
+
+		return now - m_mSeenAt.Get(agent) < OutOfSightMs();
+	}
+
+	protected bool SeesCurrentTarget(AIAgent agent)
+	{
+		if (!agent)
+			return false;
+
+		IEntity body = agent.GetControlledEntity();
+		SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(agent);
+		if (!body || !soldier || !soldier.m_UtilityComponent || !soldier.m_UtilityComponent.m_CombatComponent)
+			return false;
+
+		BaseTarget target = soldier.m_UtilityComponent.m_CombatComponent.GetCurrentTarget();
+		if (!KK_GarrisonHold.IsLivingTarget(target))
+			return false;
+
+		return KK_GarrisonHold.SeesTarget(body, target);
+	}
+
+	protected float OutOfSightMs()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		float seconds = 8;
+		if (mode)
+			seconds = mode.KK_GetOutOfSight();
+
+		return Math.Max(seconds, 0) * 1000;
 	}
 
 	// Someone in this pair is engaging. The other pairs keep their lanes.
@@ -3188,6 +3237,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (agent && m_WasContact.Contains(agent))
 			{
 				m_WasContact.RemoveItem(agent);
+				m_mSeenAt.Remove(agent);
 				m_mContactCover.Remove(agent);
 				m_mContactWall.Remove(agent);
 				m_mContactKind.Remove(agent);
@@ -3486,6 +3536,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float best = -1;
 		int bestKind = 0;
 		bool found = false;
+		bool sawSolid = false;
 		vector bestDir;
 		vector origin = body.GetOrigin();
 		vector toThreat = vector.Zero;
@@ -3514,9 +3565,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (kind <= 0)
 				continue;
 
-			// Road and ground only count toward the threat. A fence or
-			// building counts from any side.
-			if (aimed && kind < 2 && toward < 0.35)
+			// Road and ground only count toward the threat, and only when
+			// nothing solid was in reach. A fence or building counts
+			// from any side.
+			if (kind >= 2)
+				sawSolid = true;
+			if (aimed && kind < 2 && (toward < 0.35 || sawSolid))
 				continue;
 
 			vector candidate;
@@ -3562,6 +3616,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			spot = candidate;
 			found = true;
 		}
+
+		if (found && aimed && sawSolid && bestKind < 2)
+			found = false;
 
 		if (found)
 		{
@@ -3734,8 +3791,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected bool CoverShields(vector spot, vector toThreat)
 	{
 		IEntity hit;
-		float distance = RayCoverSegment(spot + Vector(0, 1.1, 0), toThreat, 2.5, hit);
-		if (distance < 0)
+		// A step forward, so a start buried in the wall is not a hit.
+		vector start = spot + Vector(0, 1.1, 0) + (toThreat * 0.5);
+		float distance = RayCoverSegment(start, toThreat, 2.2, hit);
+		if (distance < 0.35)
 			return false;
 
 		string material = m_CoverTrace.TraceMaterial;
@@ -4964,6 +5023,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mContactKind.Clear();
 		m_mContactOrder.Clear();
 		m_WasContact.Clear();
+		m_mSeenAt.Clear();
 		m_mRegroupAt.Clear();
 		m_bCoverFought = false;
 		m_fFightClearSince = 0;
