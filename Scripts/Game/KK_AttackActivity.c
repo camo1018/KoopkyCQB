@@ -457,7 +457,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				head[0],
 				head[1],
 				head[2],
-				14,
+				ThoughtTextSize(world, head),
 				thought.m_iColor,
 				0xAA000000
 			);
@@ -482,6 +482,22 @@ class KK_AttackActivity : SCR_AIActivityBase
 				)
 			);
 		}
+	}
+
+	// Pixel size stays readable up close and shrinks with distance so a
+	// squad across the map does not fill the view. Full size through
+	// about 25 m, then down to a small floor past that.
+	protected float ThoughtTextSize(BaseWorld world, vector head)
+	{
+		vector cam[4];
+		if (!world.GetCurrentCamera(cam))
+			return 14;
+
+		float dist = vector.Distance(cam[3], head);
+		if (dist < 1)
+			return 14;
+
+		return Math.Clamp(14 * (25 / dist), 4, 14);
 	}
 
 	protected void StopThoughts()
