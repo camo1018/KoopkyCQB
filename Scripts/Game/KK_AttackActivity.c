@@ -18,6 +18,7 @@ class KK_AttackPair
 	float m_fProgressBoost;
 	// Contact ended. The lead waits. The pair forms on him before the next step.
 	bool m_bRegroup;
+	float m_fRegroupSince;
 	// This pair was engaging. The resume clock runs once that stops.
 	bool m_bWasEngaging;
 	float m_fResumeAt;
@@ -98,6 +99,15 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref map<AIAgent, vector> m_mContactWall = new map<AIAgent, vector>();
 	// 3 building, 2 tall object, 1 road or ground, missing when he has no spot.
 	protected ref map<AIAgent, int> m_mContactKind = new map<AIAgent, int>();
+	// Interior post taken as cover. The index is into that building's plan.
+	protected ref map<AIAgent, BaseBuilding> m_mPostBuilding = new map<AIAgent, BaseBuilding>();
+	protected ref map<AIAgent, int> m_mPostIndex = new map<AIAgent, int>();
+	protected ref map<BaseBuilding, ref KK_BuildingInteriorPlan> m_mCoverPlans =
+		new map<BaseBuilding, ref KK_BuildingInteriorPlan>();
+	protected ref set<BaseBuilding> m_FailedCoverPlans = new set<BaseBuilding>();
+	protected bool m_bCoverPost;
+	protected BaseBuilding m_CoverPostBuilding;
+	protected int m_iCoverPost;
 	protected ref map<AIAgent, float> m_mContactOrder = new map<AIAgent, float>();
 	protected ref set<AIAgent> m_WasContact = new set<AIAgent>();
 	// Last time this man could see his target. Lost sight uses the out-of-sight wait.
@@ -2661,6 +2671,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		pair.m_bRegroup = true;
 		pair.m_fFirstStopAt = 0;
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+		pair.m_fRegroupSince = now;
 	}
 
 	// True while this pair is still forming on its lead. A man still in
@@ -2678,6 +2692,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 				DropFormLock(pair);
 				return true;
 			}
+		}
+
+		// A window post sits off the lane. The rally has to get them out
+		// before the waypoint step. A closed door, or a slot the navmesh
+		// will not give them, must not hold that step forever.
+		if (pair.m_fRegroupSince <= 0)
+			pair.m_fRegroupSince = now;
+		else if (now - pair.m_fRegroupSince >= STUCK_MS)
+		{
+			FinishRegroup(pair);
+			return false;
 		}
 
 		AIAgent lead = PairLead(pair);
@@ -2703,6 +2728,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!body)
 				continue;
 
+			ReleaseCoverPost(agent);
 			m_mContactCover.Remove(agent);
 			m_mContactWall.Remove(agent);
 			m_mContactKind.Remove(agent);
@@ -2718,6 +2744,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (FlatDistance(body.GetOrigin(), slot) > STEP_REACH)
 			{
 				waiting = true;
+				IEntity door;
+				if (m_mDoors.Contains(agent))
+					door = m_mDoors.Get(agent);
+
+				if (KK_DoorAssist.Handle(agent, slot, door))
+				{
+					m_mDoors.Set(agent, door);
+					continue;
+				}
+
+				m_mDoors.Set(agent, door);
 				bool due = !m_mRegroupAt.Contains(agent) ||
 					now - m_mRegroupAt.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
 				if (!due)
@@ -2781,6 +2818,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 	{
 		DropFormLock(pair);
 		pair.m_bRegroup = false;
+		pair.m_fRegroupSince = 0;
 		pair.m_bHasGoal = false;
 		pair.m_bPaused = false;
 		pair.m_fFirstStopAt = 0;
@@ -3049,6 +3087,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent || SoldierContact(agent) || !m_mContactCover.Contains(agent))
 			return;
 
+		ReleaseCoverPost(agent);
 		m_mContactCover.Remove(agent);
 		m_mContactWall.Remove(agent);
 		m_mContactKind.Remove(agent);
@@ -3237,6 +3276,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (agent && m_WasContact.Contains(agent))
 			{
 				m_WasContact.RemoveItem(agent);
+				ReleaseCoverPost(agent);
 				m_mContactCover.Remove(agent);
 				m_mContactWall.Remove(agent);
 				m_mContactKind.Remove(agent);
@@ -3277,6 +3317,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		bool have = m_mContactCover.Contains(agent);
 		if (have && KK_GarrisonHold.EngageLaneBlocked(agent, COVER_LANE_STUCK_MS))
 		{
+			ReleaseCoverPost(agent);
 			m_mContactCover.Remove(agent);
 			m_mContactWall.Remove(agent);
 			m_mContactKind.Remove(agent);
@@ -3301,6 +3342,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_mContactCover.Set(agent, spot);
 			m_mContactWall.Set(agent, wall);
 			m_mContactKind.Set(agent, kind);
+			BindCoverPost(agent);
 			m_BarrelStand.RemoveItem(agent);
 			have = true;
 		}
@@ -3330,6 +3372,15 @@ class KK_AttackActivity : SCR_AIActivityBase
 			vector leftWall = wall;
 			int leftKind = kind;
 			bool hadSpot = have;
+			bool hadPost = m_mPostIndex.Contains(agent);
+			int oldPost = -1;
+			BaseBuilding oldBuilding;
+			if (hadPost)
+			{
+				oldPost = m_mPostIndex.Get(agent);
+				oldBuilding = m_mPostBuilding.Get(agent);
+				ReleaseCoverPost(agent);
+			}
 			if (hadSpot)
 			{
 				m_mContactCover.Remove(agent);
@@ -3361,6 +3412,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 					m_mContactKind.Set(agent, kind);
 					m_mContactOrder.Set(agent, -1);
 				}
+				if (hadPost)
+					ReserveCoverPost(agent, oldBuilding, oldPost);
 				m_mCoverHold.Set(agent, now);
 			}
 			else
@@ -3368,6 +3421,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactCover.Set(agent, spot);
 				m_mContactWall.Set(agent, wall);
 				m_mContactKind.Set(agent, kind);
+				BindCoverPost(agent);
 				have = true;
 				planted = FlatDistance(body.GetOrigin(), spot) <= COVER_REACH;
 				if (!planted)
@@ -3449,6 +3503,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 		// Above the attack, so the sprint to the wall is the behavior.
 		// Clear the enemy move first, or the step runs along his facing.
 		KK_GarrisonHold.ReleaseCombatAim(agent);
+		if (m_mPostIndex.Contains(agent))
+		{
+			IEntity door;
+			if (m_mDoors.Contains(agent))
+				door = m_mDoors.Get(agent);
+
+			bool waiting = KK_DoorAssist.Handle(agent, spot, door);
+			m_mDoors.Set(agent, door);
+			if (waiting)
+			{
+				m_mContactOrder.Set(agent, now);
+				return true;
+			}
+		}
 		KK_AgentMove.Issue(
 			this,
 			m_Group,
@@ -3535,6 +3603,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float best = -1;
 		int bestKind = 0;
 		bool found = false;
+		bool bestIsPost = false;
+		int bestPost = -1;
+		BaseBuilding bestBuilding;
+		m_bCoverPost = false;
 		vector bestDir;
 		vector origin = body.GetOrigin();
 		vector toThreat = vector.Zero;
@@ -3571,7 +3643,32 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			vector candidate;
 			vector face = dir;
-			if (aimed && kind >= 2)
+			bool rayPost = false;
+			int rayPostIndex = -1;
+			BaseBuilding rayBuilding;
+			if (aimed && kind >= 3)
+			{
+				BaseBuilding building = CoverBuilding(m_CoverTrace.TraceEnt);
+				vector postSpot;
+				vector postFace;
+				int postIndex;
+				if (building)
+				{
+					if (FindCoverPost(building, origin, threat, postSpot, postFace, postIndex))
+					{
+						candidate = postSpot;
+						face = postFace;
+						rayPost = true;
+						rayPostIndex = postIndex;
+						rayBuilding = building;
+					}
+					else
+					{
+						continue;
+					}
+				}
+			}
+			if (!rayPost && aimed && kind >= 2)
 			{
 				vector hit = origin + (dir * distance);
 				hit[1] = origin[1];
@@ -3579,7 +3676,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				if (!LeeSpot(origin, hit, toThreat, candidate))
 					continue;
 			}
-			else
+			else if (!rayPost)
 			{
 				candidate = CoverSpot(origin, dir, distance);
 				if (distance < 1.6 && kind >= 2)
@@ -3611,12 +3708,21 @@ class KK_AttackActivity : SCR_AIActivityBase
 			bestDir = face;
 			spot = candidate;
 			found = true;
+			bestIsPost = rayPost;
+			bestPost = rayPostIndex;
+			bestBuilding = rayBuilding;
 		}
 
 		if (found)
 		{
 			wallDir = bestDir;
 			coverKind = bestKind;
+			m_bCoverPost = bestIsPost;
+			if (bestIsPost)
+			{
+				m_CoverPostBuilding = bestBuilding;
+				m_iCoverPost = bestPost;
+			}
 		}
 
 		return found;
@@ -3734,6 +3840,237 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return 1;
 
 		return 2;
+	}
+
+	protected BaseBuilding CoverBuilding(IEntity entity)
+	{
+		IEntity cursor = entity;
+		while (cursor)
+		{
+			BaseBuilding building = BaseBuilding.Cast(cursor);
+			if (building)
+				return building;
+
+			cursor = cursor.GetParent();
+		}
+
+		return null;
+	}
+
+	protected KK_BuildingInteriorPlan CoverPlan(BaseBuilding building)
+	{
+		if (!building || !m_Group || !m_Pathfinding)
+			return null;
+
+		if (m_FailedCoverPlans.Contains(building))
+			return null;
+
+		if (m_mCoverPlans.Contains(building))
+			return m_mCoverPlans.Get(building);
+
+		KK_BuildingInteriorPlan plan = new KK_BuildingInteriorPlan();
+		float horizontal = 2.5;
+		float vertical = 1.5;
+		float deduplicate = 1.25;
+		float cluster = 4;
+		bool filterSurfaces = true;
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (mode)
+		{
+			horizontal = mode.KK_GetHorizontalSpacing();
+			vertical = mode.KK_GetVerticalSpacing();
+			deduplicate = mode.KK_GetDeduplicateDistance();
+			cluster = mode.KK_GetClusterRadius();
+			filterSurfaces = mode.KK_GetFilterBuildingSurfaces();
+		}
+
+		bool ready = plan.Generate(
+			m_Group,
+			m_Pathfinding,
+			building,
+			horizontal,
+			vertical,
+			deduplicate,
+			cluster,
+			false,
+			filterSurfaces,
+			true
+		);
+		if (!ready)
+		{
+			m_FailedCoverPlans.Insert(building);
+			return null;
+		}
+
+		m_mCoverPlans.Set(building, plan);
+		return plan;
+	}
+
+	protected bool PlanUsesAuthoredPosts(notnull KK_BuildingInteriorPlan plan)
+	{
+		array<ref KK_InteriorTarget> targets = plan.GetTargets();
+		if (!targets)
+			return false;
+
+		foreach (KK_InteriorTarget target : targets)
+		{
+			if (!target || target.m_iAuthoredId < 0)
+				continue;
+
+			if (target.m_eOpening == KK_EInteriorOpening.WINDOW || target.m_eOpening == KK_EInteriorOpening.DOOR)
+				return true;
+		}
+
+		return false;
+	}
+
+	protected bool FindCoverPost(
+		BaseBuilding building,
+		vector origin,
+		vector threat,
+		out vector spot,
+		out vector face,
+		out int postIndex)
+	{
+		spot = origin;
+		face = vector.Zero;
+		postIndex = -1;
+		KK_BuildingInteriorPlan plan = CoverPlan(building);
+		if (!plan)
+			return false;
+
+		array<ref KK_InteriorTarget> targets = plan.GetTargets();
+		if (!targets)
+			return false;
+
+		bool authored = PlanUsesAuthoredPosts(plan);
+		bool found = false;
+		float best = 0;
+
+		for (int i = 0; i < targets.Count(); i++)
+		{
+			KK_InteriorTarget target = targets[i];
+			if (!target)
+				continue;
+
+			if (PostHeld(building, i))
+				continue;
+
+			if (SkipsCover(target.m_vPosition))
+				continue;
+
+			bool authoredPost = target.m_iAuthoredId >= 0 &&
+				(target.m_eOpening == KK_EInteriorOpening.WINDOW || target.m_eOpening == KK_EInteriorOpening.DOOR);
+			if (authored && !authoredPost)
+				continue;
+
+			if (!authored)
+			{
+				if (target.m_eOpening == KK_EInteriorOpening.DOOR)
+				{
+					if (!DoorLeavesBuilding(target.m_vPosition, target.m_vFacing, building))
+						continue;
+				}
+				else if (target.m_eOpening != KK_EInteriorOpening.WINDOW)
+				{
+					continue;
+				}
+			}
+
+			vector facing = target.m_vFacing;
+			facing[1] = 0;
+			if (facing.Length() < 0.01)
+				continue;
+
+			facing.Normalize();
+			vector toThreat = threat - target.m_vPosition;
+			toThreat[1] = 0;
+			if (toThreat.Length() < 0.5)
+				continue;
+
+			toThreat.Normalize();
+			if (vector.Dot(facing, toThreat) <= 0.7)
+				continue;
+
+			float run = FlatDistance(origin, target.m_vPosition);
+			if (found && run >= best)
+				continue;
+
+			best = run;
+			spot = target.m_vPosition;
+			face = facing;
+			postIndex = i;
+			found = true;
+		}
+
+		return found;
+	}
+
+	protected bool PostHeld(BaseBuilding building, int postIndex)
+	{
+		array<AIAgent> gone = {};
+		bool held = false;
+		foreach (AIAgent agent, int index : m_mPostIndex)
+		{
+			if (!CanFight(agent))
+			{
+				gone.Insert(agent);
+				continue;
+			}
+
+			if (index != postIndex)
+				continue;
+
+			if (m_mPostBuilding.Contains(agent) && m_mPostBuilding.Get(agent) == building)
+				held = true;
+		}
+
+		foreach (AIAgent agent : gone)
+			ReleaseCoverPost(agent);
+
+		return held;
+	}
+
+	protected bool DoorLeavesBuilding(vector position, vector facing, BaseBuilding building)
+	{
+		facing[1] = 0;
+		if (facing.Length() < 0.01)
+			return false;
+
+		facing.Normalize();
+		IEntity hit;
+		float distance = RayCoverSegment(position + Vector(0, 1.2, 0) + (facing * 0.4), facing, 6, hit);
+		if (distance < 0)
+			return true;
+
+		return CoverBuilding(hit) != building;
+	}
+
+	protected void BindCoverPost(AIAgent agent)
+	{
+		ReleaseCoverPost(agent);
+		if (!agent || !m_bCoverPost || !m_CoverPostBuilding)
+			return;
+
+		ReserveCoverPost(agent, m_CoverPostBuilding, m_iCoverPost);
+	}
+
+	protected void ReserveCoverPost(AIAgent agent, BaseBuilding building, int postIndex)
+	{
+		if (!agent || !building || postIndex < 0)
+			return;
+
+		m_mPostBuilding.Set(agent, building);
+		m_mPostIndex.Set(agent, postIndex);
+	}
+
+	protected void ReleaseCoverPost(AIAgent agent)
+	{
+		if (!agent)
+			return;
+
+		m_mPostBuilding.Remove(agent);
+		m_mPostIndex.Remove(agent);
 	}
 
 	// A point just past the face, away from the threat. A snap back onto
@@ -5017,6 +5354,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mContactCover.Clear();
 		m_mContactWall.Clear();
 		m_mContactKind.Clear();
+		m_mPostBuilding.Clear();
+		m_mPostIndex.Clear();
 		m_mContactOrder.Clear();
 		m_WasContact.Clear();
 		m_mSeenAt.Clear();
@@ -5034,6 +5373,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			pair.m_bHasGoal = false;
 			pair.m_bRegroup = false;
+			pair.m_fRegroupSince = 0;
 			pair.m_bHolding = false;
 			pair.m_bPaused = false;
 			pair.m_bArrived = false;
