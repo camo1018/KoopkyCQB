@@ -3965,6 +3965,23 @@ class KK_GarrisonHold
 		);
 	}
 
+	// World time of a bullet that hit this man. A flyby does not count.
+	static bool LandedShotWhen(IEntity body, out float when)
+	{
+		when = 0;
+		if (!body || !s_HitByAt.Contains(body) || !s_HitByKind.Contains(body))
+			return false;
+
+		if ((s_HitByKind.Get(body) & THREAT_LANDED) == 0)
+			return false;
+
+		when = s_HitByAt.Get(body);
+		if (WorldTime() - when > HeardShotMs())
+			return false;
+
+		return true;
+	}
+
 	protected static int MagazineAmmoInInventory(
 		IEntity body,
 		BaseMagazineWell well,

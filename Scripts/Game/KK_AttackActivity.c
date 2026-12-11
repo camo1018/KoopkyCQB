@@ -115,6 +115,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref set<AIAgent> m_CoverRotating = new set<AIAgent>();
 	protected ref map<AIAgent, float> m_mRegroupAt = new map<AIAgent, float>();
 	protected ref map<AIAgent, float> m_mCoverHold = new map<AIAgent, float>();
+	// World time of the landed hit this man already left cover for.
+	protected ref map<AIAgent, float> m_mShotCoverAt = new map<AIAgent, float>();
 	// When this man's contact started, if he is the one who returns fire.
 	// The rest of the pair do not get a stamp and go straight to cover.
 	protected ref map<AIAgent, float> m_mReturnFireSince = new map<AIAgent, float>();
@@ -123,6 +125,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref set<AIAgent> m_BarrelStand = new set<AIAgent>();
 	protected bool m_bSkipCover;
 	protected vector m_vSkipCover;
+	// Cover he left when the contact ended. The next pick will not
+	// walk him back into it. The stamp is how long that refusal lasts.
+	protected ref map<AIAgent, vector> m_mLeftCover = new map<AIAgent, vector>();
+	protected ref map<AIAgent, float> m_mLeftCoverAt = new map<AIAgent, float>();
+	protected bool m_bLeftCover;
+	protected vector m_vLeftCover;
+	protected static const float LEFT_COVER_MS = 18000;
 	protected bool m_bCoverFought;
 	protected float m_fFightClearSince;
 	protected ref map<AIAgent, float> m_mPerceptionFactors =
@@ -183,6 +192,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// Threatened at the point, and the round still cannot reach him.
 	// He leaves that cover instead of standing in it.
 	protected static const float COVER_LANE_STUCK_MS = 2000;
+	// A landed hit sends him at least this far from the spot he is standing on.
+	protected static const float COVER_SHOT_AWAY = 8;
 	// Below this he has stopped. Faster than this he is still on the sprint,
 	// and taking the sprint flag off turns that move into a sidestep.
 	protected static const float MEMBER_STOP = 1.25;
@@ -2793,6 +2804,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!body)
 				continue;
 
+			RememberLeftCover(agent);
 			ReleaseCoverPost(agent);
 			m_mContactCover.Remove(agent);
 			m_mContactWall.Remove(agent);
@@ -3149,6 +3161,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent || SoldierContact(agent) || !m_mContactCover.Contains(agent))
 			return;
 
+		RememberLeftCover(agent);
 		ReleaseCoverPost(agent);
 		m_mContactCover.Remove(agent);
 		m_mContactWall.Remove(agent);
@@ -3338,12 +3351,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (agent && m_WasContact.Contains(agent))
 			{
 				m_WasContact.RemoveItem(agent);
+				RememberLeftCover(agent);
 				ReleaseCoverPost(agent);
 				m_mContactCover.Remove(agent);
 				m_mContactWall.Remove(agent);
 				m_mContactKind.Remove(agent);
 				m_mContactOrder.Remove(agent);
 				m_mReturnFireSince.Remove(agent);
+				m_mShotCoverAt.Remove(agent);
 				m_CoverRotating.RemoveItem(agent);
 				m_BarrelStand.RemoveItem(agent);
 				if (agent.GetControlledEntity())
@@ -3382,6 +3397,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		bool have = m_mContactCover.Contains(agent);
 		if (have && KK_GarrisonHold.EngageLaneBlocked(agent, COVER_LANE_STUCK_MS))
 		{
+			RememberLeftCover(agent);
 			ReleaseCoverPost(agent);
 			m_mContactCover.Remove(agent);
 			m_mContactWall.Remove(agent);
@@ -3402,14 +3418,22 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (m_mContactKind.Contains(agent))
 				kind = m_mContactKind.Get(agent);
 		}
-		else if (PickContactCover(body, spot, wall, kind, 0, 0, false))
+		else
 		{
-			m_mContactCover.Set(agent, spot);
-			m_mContactWall.Set(agent, wall);
-			m_mContactKind.Set(agent, kind);
-			BindCoverPost(agent);
-			m_BarrelStand.RemoveItem(agent);
-			have = true;
+			float shotAway = 0;
+			if (FreshLandedShot(agent, body))
+				shotAway = COVER_SHOT_AWAY;
+
+			bool picked = PickFreshCover(agent, body, spot, wall, kind, shotAway);
+			if (picked)
+			{
+				m_mContactCover.Set(agent, spot);
+				m_mContactWall.Set(agent, wall);
+				m_mContactKind.Set(agent, kind);
+				BindCoverPost(agent);
+				m_BarrelStand.RemoveItem(agent);
+				have = true;
+			}
 		}
 
 		bool held = m_mContactOrder.Contains(agent) && m_mContactOrder.Get(agent) < 0;
@@ -3438,7 +3462,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 				closeThreat ||
 				(!m_CoverRotating.Contains(agent) && ShotBeforeCover(agent, body, now))
 			);
-		if (planted && CoverLeaveDue(agent, body, now, kind))
+		bool shotLeave = have && FreshLandedShot(agent, body) &&
+			(planted || gap < COVER_SHOT_AWAY);
+		if ((planted && CoverLeaveDue(agent, body, now, kind)) || shotLeave)
 		{
 			vector leftSpot = spot;
 			vector leftWall = wall;
@@ -3455,6 +3481,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			}
 			if (hadSpot)
 			{
+				RememberLeftCover(agent);
 				m_mContactCover.Remove(agent);
 				m_mContactWall.Remove(agent);
 				m_mContactKind.Remove(agent);
@@ -3465,12 +3492,18 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_mCoverHold.Remove(agent);
 			int minKind = 0;
 			float reach = 0;
-			if (leftKind < 3)
+			float away = 0;
+			if (shotLeave)
+			{
+				away = COVER_SHOT_AWAY;
+				reach = 24;
+			}
+			else if (leftKind < 3)
 			{
 				minKind = leftKind + 1;
 				reach = 40;
 			}
-			bool shifted = PickContactCover(body, spot, wall, kind, minKind, reach, SeekCoverTowardPoint());
+			bool shifted = PickContactCover(body, spot, wall, kind, minKind, reach, SeekCoverTowardPoint(), away);
 			m_bSkipCover = false;
 			if (!shifted)
 			{
@@ -3662,7 +3695,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		out int coverKind,
 		int minKind,
 		float reachOverride,
-		bool towardPoint)
+		bool towardPoint,
+		float minFromSelf)
 	{
 		spot = body.GetOrigin();
 		wallDir = vector.Zero;
@@ -3763,6 +3797,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (SkipsCover(candidate))
 				continue;
 
+			if (minFromSelf > 0 && FlatDistance(origin, candidate) < minFromSelf)
+				continue;
+
 			if (kind < minKind)
 				continue;
 
@@ -3803,6 +3840,21 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		return found;
+	}
+
+	// A new bullet hit since the last cover change. The stamp is taken
+	// here so a failed search does not ask again until the next hit.
+	protected bool FreshLandedShot(AIAgent agent, IEntity body)
+	{
+		float when;
+		if (!agent || !KK_GarrisonHold.LandedShotWhen(body, when))
+			return false;
+
+		if (m_mShotCoverAt.Contains(agent) && m_mShotCoverAt.Get(agent) >= when)
+			return false;
+
+		m_mShotCoverAt.Set(agent, when);
+		return true;
 	}
 
 	// A building waits out the rotate. Weaker cover looks again every few
@@ -4367,17 +4419,78 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return candidate;
 	}
 
-	// The cover he just left. A rotate will not pick it again.
+	// A new contact looks toward the waypoint first. The cover he just
+	// left is refused, so losing sight does not walk him back into it.
+	// Anything behind him is used only when nothing ahead will take him.
+	protected bool PickFreshCover(
+		AIAgent agent,
+		IEntity body,
+		out vector spot,
+		out vector wall,
+		out int kind,
+		float minFromSelf)
+	{
+		NoteLeftCover(agent);
+		bool found = PickContactCover(body, spot, wall, kind, 0, 0, true, minFromSelf);
+		if (!found)
+			found = PickContactCover(body, spot, wall, kind, 0, 0, false, minFromSelf);
+		if (!found && minFromSelf > 0)
+		{
+			found = PickContactCover(body, spot, wall, kind, 0, 0, true, 0);
+			if (!found)
+				found = PickContactCover(body, spot, wall, kind, 0, 0, false, 0);
+		}
+		m_bLeftCover = false;
+		return found;
+	}
+
+	protected void RememberLeftCover(AIAgent agent)
+	{
+		if (!agent || !m_mContactCover.Contains(agent))
+			return;
+
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+		m_mLeftCover.Set(agent, m_mContactCover.Get(agent));
+		m_mLeftCoverAt.Set(agent, now);
+	}
+
+	protected void NoteLeftCover(AIAgent agent)
+	{
+		m_bLeftCover = false;
+		if (!agent || !m_mLeftCover.Contains(agent))
+			return;
+
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+		float since = 0;
+		if (m_mLeftCoverAt.Contains(agent))
+			since = m_mLeftCoverAt.Get(agent);
+		if (now - since > LEFT_COVER_MS)
+		{
+			m_mLeftCover.Remove(agent);
+			m_mLeftCoverAt.Remove(agent);
+			return;
+		}
+
+		m_bLeftCover = true;
+		m_vLeftCover = m_mLeftCover.Get(agent);
+	}
+
+	// The cover he just left. A rotate will not pick it again, and neither
+	// will the next contact while that spot is still remembered.
 	protected bool SkipsCover(vector candidate)
 	{
-		if (!m_bSkipCover)
-			return false;
-
 		float gap = 6;
 		if (m_AttackWaypoint)
 			gap = m_AttackWaypoint.GetCoverRotateGap();
 
-		return FlatDistance(candidate, m_vSkipCover) < gap;
+		if (m_bSkipCover && FlatDistance(candidate, m_vSkipCover) < gap)
+			return true;
+
+		return m_bLeftCover && FlatDistance(candidate, m_vLeftCover) < gap;
 	}
 
 	// Planted long enough. A target, or a shot he can still take, does not
@@ -4780,7 +4893,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		int backKind;
 		if (body && m_mContactCover.Contains(agent))
 			backTo = m_mContactCover.Get(agent);
-		else if (body && PickContactCover(body, backTo, backWall, backKind, 0, 0, false))
+		else if (body && PickContactCover(body, backTo, backWall, backKind, 0, 0, false, 0))
 		{
 			m_mContactCover.Set(agent, backTo);
 			m_mContactWall.Set(agent, backWall);
@@ -5426,9 +5539,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mReturnAt.Clear();
 		m_mCoverAt.Clear();
 		m_mCoverHold.Clear();
+		m_mShotCoverAt.Clear();
 		m_mReturnFireSince.Clear();
 		m_CoverRotating.Clear();
 		m_mContactCover.Clear();
+		m_mLeftCover.Clear();
+		m_mLeftCoverAt.Clear();
 		m_mContactWall.Clear();
 		m_mContactKind.Clear();
 		m_mPostBuilding.Clear();
