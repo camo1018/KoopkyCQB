@@ -117,6 +117,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref map<AIAgent, float> m_mCoverHold = new map<AIAgent, float>();
 	// World time of the landed hit this man already left cover for.
 	protected ref map<AIAgent, float> m_mShotCoverAt = new map<AIAgent, float>();
+	// When that leave last ran. Hits inside the cooldown are swallowed.
+	protected ref map<AIAgent, float> m_mShotSearchAt = new map<AIAgent, float>();
 	// When this man's contact started, if he is the one who returns fire.
 	// The rest of the pair do not get a stamp and go straight to cover.
 	protected ref map<AIAgent, float> m_mReturnFireSince = new map<AIAgent, float>();
@@ -194,6 +196,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected static const float COVER_LANE_STUCK_MS = 2000;
 	// A landed hit sends him at least this far from the spot he is standing on.
 	protected static const float COVER_SHOT_AWAY = 8;
+	// Further hits inside this do not start another cover search.
+	protected static const float COVER_SHOT_COOLDOWN_MS = 4000;
 	// Below this he has stopped. Faster than this he is still on the sprint,
 	// and taking the sprint flag off turns that move into a sidestep.
 	protected static const float MEMBER_STOP = 1.25;
@@ -3359,6 +3363,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactOrder.Remove(agent);
 				m_mReturnFireSince.Remove(agent);
 				m_mShotCoverAt.Remove(agent);
+				m_mShotSearchAt.Remove(agent);
 				m_CoverRotating.RemoveItem(agent);
 				m_BarrelStand.RemoveItem(agent);
 				if (agent.GetControlledEntity())
@@ -3842,8 +3847,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return found;
 	}
 
-	// A new bullet hit since the last cover change. The stamp is taken
-	// here so a failed search does not ask again until the next hit.
+	// A new bullet hit since the last cover change. The hit is consumed
+	// here, and another one inside the cooldown does not search again.
 	protected bool FreshLandedShot(AIAgent agent, IEntity body)
 	{
 		float when;
@@ -3854,6 +3859,15 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return false;
 
 		m_mShotCoverAt.Set(agent, when);
+
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+
+		if (m_mShotSearchAt.Contains(agent) && now - m_mShotSearchAt.Get(agent) < COVER_SHOT_COOLDOWN_MS)
+			return false;
+
+		m_mShotSearchAt.Set(agent, now);
 		return true;
 	}
 
@@ -5540,6 +5554,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mCoverAt.Clear();
 		m_mCoverHold.Clear();
 		m_mShotCoverAt.Clear();
+		m_mShotSearchAt.Clear();
 		m_mReturnFireSince.Clear();
 		m_CoverRotating.Clear();
 		m_mContactCover.Clear();
