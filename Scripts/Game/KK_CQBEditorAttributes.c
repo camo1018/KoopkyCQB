@@ -92,6 +92,10 @@ class KK_CQBFloatEditorAttribute : SCR_BaseValueListEditorAttribute
 			case 51: return mode.KK_GetAttackEngageInterval();
 			case 52: return mode.KK_GetAttackEngageRepeat();
 			case 66: return mode.KK_GetAttackCloseRange();
+			case 67: return mode.KK_GetAttackContactFlank();
+			case 68: return mode.KK_GetAttackContactLeash();
+			case 69: return mode.KK_GetAttackContactMemory();
+			case 70: return mode.KK_GetAttackContactSpread();
 			case 53: return mode.KK_GetHeardShot();
 			case 41: return mode.KK_GetRoomCombatRange();
 			case 43: return mode.KK_GetBarrelStuck();
@@ -154,6 +158,10 @@ class KK_CQBFloatEditorAttribute : SCR_BaseValueListEditorAttribute
 			case 51: mode.KK_SetAttackEngageInterval(value); break;
 			case 52: mode.KK_SetAttackEngageRepeat(value); break;
 			case 66: mode.KK_SetAttackCloseRange(value); break;
+			case 67: mode.KK_SetAttackContactFlank(value); break;
+			case 68: mode.KK_SetAttackContactLeash(value); break;
+			case 69: mode.KK_SetAttackContactMemory(value); break;
+			case 70: mode.KK_SetAttackContactSpread(value); break;
 			case 53: mode.KK_SetHeardShot(value); break;
 			case 41: mode.KK_SetRoomCombatRange(value); break;
 			case 43: mode.KK_SetBarrelStuck(value); break;
@@ -237,6 +245,7 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 59: return mode.KK_GetAttackEngageShotImpact();
 			case 60: return mode.KK_GetAttackEngageHeardPath();
 			case 65: return mode.KK_GetCoverSeek() == KK_ECoverSeek.DESTINATION;
+			case 67: return mode.KK_GetAttackContactManeuver();
 		}
 
 		return mode.KK_GetGarrisonAfterClear();
@@ -285,6 +294,7 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 				else
 					mode.KK_SetCoverSeek(KK_ECoverSeek.SITUATION);
 				break;
+			case 67: mode.KK_SetAttackContactManeuver(value); break;
 			default: mode.KK_SetGarrisonAfterClear(value); break;
 		}
 	}
@@ -556,6 +566,16 @@ class KK_CQBAttrWaypointAuthoring : KK_CQBBoolEditorAttribute {}
 class KK_CQBAttrSampleAttempts : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackLaneOffset : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackContactManeuver : KK_CQBBoolEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackContactFlank : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackContactLeash : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackContactMemory : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackContactSpread : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackStepLength : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]

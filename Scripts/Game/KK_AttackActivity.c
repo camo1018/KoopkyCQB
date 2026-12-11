@@ -152,6 +152,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected KK_EAttackPace m_eApplied;
 	protected bool m_bPaceSet;
 	protected bool m_bAtPoint;
+
+	// Last place the squad knew an enemy, for the contact maneuver.
+	protected vector m_vKnownThreat;
+	protected float m_fKnownThreatAt;
+	protected bool m_bKnownThreat;
 	// Set by the last PlanGoal call. The mover copies it onto its own step.
 	protected bool m_bLastPlanFinal;
 	protected float m_fEmptySince;
@@ -815,6 +820,26 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		mover.m_vGoal = stepped;
+		if (ContactManeuverOn() && !m_bAtPoint)
+		{
+			vector axis;
+			vector right;
+			if (BuildAxis(axis, right))
+			{
+				float widen = ContactFlank() / 6;
+				if (widen < 1.5)
+					widen = 1.5;
+				if (widen > 6)
+					widen = 6;
+
+				float buddy = -widen;
+				if (MemberSide(pair, agent) > 0)
+					buddy = widen;
+
+				mover.m_vGoal = mover.m_vGoal + (right * buddy);
+				mover.m_vGoal[1] = stepped[1];
+			}
+		}
 
 		mover.m_bFinal = m_bLastPlanFinal;
 
@@ -1621,8 +1646,131 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		m_bLastPlanFinal = finalStep;
 		goal[1] = from[1];
+		goal = SteerContact(from, goal, axis, right, laneIndex);
 		goal = PreferCover(goal, axis, right);
 		return KeepForward(body, goal, axis);
+	}
+
+	// On contact, free pairs step wide of the push and toward the enemy,
+	// and they do not walk past him. The leash keeps that off the line.
+	protected vector SteerContact(
+		vector from,
+		vector goal,
+		vector axis,
+		vector right,
+		int laneIndex)
+	{
+		if (m_bAtPoint || !ContactManeuverOn())
+			return goal;
+
+		vector threat;
+		if (!SquadThreat(threat))
+			return goal;
+
+		float along = vector.Dot(goal - m_vOrigin, axis);
+		float side = vector.Dot(goal - m_vOrigin, right);
+		float here = vector.Dot(from - m_vOrigin, axis);
+
+		float sign = 1;
+		if (Math.Mod(laneIndex, 2) == 0)
+			sign = -1;
+
+		int band = laneIndex / 2 + 1;
+		float want = sign * ContactFlank() * band;
+		if (Math.AbsFloat(side) < Math.AbsFloat(want))
+			side = want;
+
+		float threatSide = vector.Dot(threat - m_vOrigin, right);
+		side = side + (threatSide * 0.35);
+
+		float leash = ContactLeash();
+		if (side > leash)
+			side = leash;
+		if (side < -leash)
+			side = -leash;
+
+		float threatAlong = vector.Dot(threat - m_vOrigin, axis);
+		float stopAt = threatAlong - Math.Max(CloseRange(), 8);
+		if (along > stopAt)
+			along = stopAt;
+		if (along < here)
+			along = here;
+
+		vector steered = m_vOrigin + (axis * along) + (right * side);
+		steered[1] = goal[1];
+		return steered;
+	}
+
+	protected bool ContactManeuverOn()
+	{
+		return m_AttackWaypoint && m_AttackWaypoint.GetContactManeuver();
+	}
+
+	protected float ContactFlank()
+	{
+		if (!m_AttackWaypoint)
+			return 18;
+
+		return m_AttackWaypoint.GetContactFlank();
+	}
+
+	protected float ContactLeash()
+	{
+		if (!m_AttackWaypoint)
+			return 40;
+
+		return m_AttackWaypoint.GetContactLeash();
+	}
+
+	// A man he can see now, or the last place one was known inside the memory.
+	protected bool SquadThreat(out vector threat)
+	{
+		threat = vector.Zero;
+		vector sum = vector.Zero;
+		int count = 0;
+
+		foreach (KK_AttackPair pair : m_aPairs)
+		{
+			if (!pair)
+				continue;
+
+			foreach (AIAgent agent : pair.m_aAgents)
+			{
+				if (!agent)
+					continue;
+
+				IEntity body = agent.GetControlledEntity();
+				vector seen;
+				if (!body || !ContactThreat(body, seen))
+					continue;
+
+				sum = sum + seen;
+				count++;
+			}
+		}
+
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+
+		if (count > 0)
+		{
+			m_vKnownThreat = sum / count;
+			m_fKnownThreatAt = now;
+			m_bKnownThreat = true;
+			threat = m_vKnownThreat;
+			return true;
+		}
+
+		if (!m_bKnownThreat || !m_AttackWaypoint)
+			return false;
+
+		float memory = m_AttackWaypoint.GetContactMemory() * 1000;
+		if (memory <= 0 || now - m_fKnownThreatAt > memory)
+			return false;
+
+		threat = m_vKnownThreat;
+		return true;
 	}
 
 	// A goal on the near lip is inside the wall, so the climb drops him
@@ -1842,6 +1990,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 			float side = -1.5;
 			if (slot == 1)
 				side = 1.5;
+
+			if (ContactManeuverOn() && !m_bAtPoint)
+			{
+				float widen = ContactFlank() / 6;
+				if (widen < 1.5)
+					widen = 1.5;
+				if (widen > 6)
+					widen = 6;
+
+				if (side < 0)
+					side = -widen;
+				else
+					side = widen;
+			}
 
 			slot++;
 			// He is already on this slot, shooting, while a partner catches up.
@@ -3805,6 +3967,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (minFromSelf > 0 && FlatDistance(origin, candidate) < minFromSelf)
 				continue;
 
+			if (CoverCrowded(body, candidate) && kind <= bestKind)
+				continue;
+
 			if (kind < minKind)
 				continue;
 
@@ -3886,6 +4051,36 @@ class KK_AttackActivity : SCR_AIActivityBase
 			seconds = 1;
 
 		return now - m_mCoverHold.Get(agent) >= seconds * 1000 * CoverStagger(agent);
+	}
+
+	// Another man's contact cover is already this close. His own spot does not count.
+	protected bool CoverCrowded(IEntity body, vector candidate)
+	{
+		if (!ContactManeuverOn() || !m_AttackWaypoint)
+			return false;
+
+		float spread = m_AttackWaypoint.GetContactSpread();
+		if (spread <= 0)
+			return false;
+
+		AIAgent self = null;
+		AIControlComponent control = AIControlComponent.Cast(
+			body.FindComponent(AIControlComponent)
+		);
+		if (control)
+			self = control.GetAIAgent();
+
+		for (int i = 0; i < m_mContactCover.Count(); i++)
+		{
+			AIAgent other = m_mContactCover.GetKey(i);
+			if (!other || other == self)
+				continue;
+
+			if (FlatDistance(candidate, m_mContactCover.GetElement(i)) < spread)
+				return true;
+		}
+
+		return false;
 	}
 
 	protected bool SeekCoverTowardPoint()

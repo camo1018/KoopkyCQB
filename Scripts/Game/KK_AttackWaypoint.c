@@ -53,6 +53,21 @@ class KK_AttackWaypoint : SCR_AIWaypoint
 	[Attribute("0", UIWidgets.ComboBox, "Situation: in weak cover he looks for a better building or tall object nearby, including off to the side. The waypoint does not steer that choice. Destination: he takes that better spot only when it is closer to the waypoint. A better building behind him is ignored.", "", ParamEnumArray.FromEnum(KK_ECoverSeek))]
 	protected KK_ECoverSeek m_eCoverSeek;
 
+	[Attribute("0", UIWidgets.CheckBox, "On contact, free pairs fan out and step toward the known enemy, using cover. Engaging pairs stay and fight.")]
+	protected bool m_bContactManeuver;
+
+	[Attribute("18", UIWidgets.EditBox, "How far a contact maneuver spreads each pair from the push (m).")]
+	protected float m_fContactFlank;
+
+	[Attribute("40", UIWidgets.EditBox, "How far a contact maneuver may leave the push line (m).")]
+	protected float m_fContactLeash;
+
+	[Attribute("8", UIWidgets.EditBox, "Seconds a contact maneuver keeps the last place an enemy was known. 0 uses only a man he can see now.")]
+	protected float m_fContactMemory;
+
+	[Attribute("6", UIWidgets.EditBox, "How far apart contact cover must sit (m). 0 lets two men share a spot.")]
+	protected float m_fContactSpread;
+
 	protected bool m_bReplaced;
 
 	KK_EAttackPace GetPace()
@@ -132,6 +147,31 @@ class KK_AttackWaypoint : SCR_AIWaypoint
 		return KK_ECoverSeek.SITUATION;
 	}
 
+	bool GetContactManeuver()
+	{
+		return m_bContactManeuver;
+	}
+
+	float GetContactFlank()
+	{
+		return Math.Max(m_fContactFlank, 4);
+	}
+
+	float GetContactLeash()
+	{
+		return Math.Max(m_fContactLeash, 8);
+	}
+
+	float GetContactMemory()
+	{
+		return Math.Max(m_fContactMemory, 0);
+	}
+
+	float GetContactSpread()
+	{
+		return Math.Max(m_fContactSpread, 0);
+	}
+
 	void ApplyScenarioSettings()
 	{
 		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
@@ -149,6 +189,11 @@ class KK_AttackWaypoint : SCR_AIWaypoint
 		m_fCoverRadius = mode.KK_GetCoverRadius();
 		m_fCoverRotateGap = mode.KK_GetCoverRotateGap();
 		m_eCoverSeek = mode.KK_GetCoverSeek();
+		m_bContactManeuver = mode.KK_GetAttackContactManeuver();
+		m_fContactFlank = mode.KK_GetAttackContactFlank();
+		m_fContactLeash = mode.KK_GetAttackContactLeash();
+		m_fContactMemory = mode.KK_GetAttackContactMemory();
+		m_fContactSpread = mode.KK_GetAttackContactSpread();
 	}
 
 	void MarkReplaced()

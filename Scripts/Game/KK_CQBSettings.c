@@ -206,6 +206,21 @@ modded class SCR_BaseGameMode
 	[Attribute("0", UIWidgets.ComboBox, "Situation: in weak cover he looks for a better building or tall object nearby, including off to the side. The waypoint does not steer that choice. Destination: he takes that better spot only when it is closer to the waypoint. A better building behind him is ignored.", "", ParamEnumArray.FromEnum(KK_ECoverSeek), category: "Koopky CQB/Attack")]
 	protected KK_ECoverSeek m_eKK_CoverSeek;
 
+	[Attribute("0", UIWidgets.CheckBox, "On contact, pairs that are not engaging fan out and step toward the known enemy, from cover to cover. Pairs that are engaging stay and fight. Off keeps the push on the waypoint line.", category: "Koopky CQB/Attack")]
+	protected bool m_bKK_AttackContactManeuver;
+
+	[Attribute("18", UIWidgets.EditBox, "Contact maneuver: how far each pair spreads from the push (m). A pair already wider than this keeps its lane.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_AttackContactFlank;
+
+	[Attribute("40", UIWidgets.EditBox, "Contact maneuver: how far the squad may leave the push line to reach the enemy (m).", category: "Koopky CQB/Attack")]
+	protected float m_fKK_AttackContactLeash;
+
+	[Attribute("8", UIWidgets.EditBox, "Contact maneuver: seconds the squad keeps steering on the last place an enemy was known after sight is lost. 0 steers only while someone can see him.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_AttackContactMemory;
+
+	[Attribute("6", UIWidgets.EditBox, "Contact maneuver: how far apart two men must take cover (m). 0 lets them share a spot.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_AttackContactSpread;
+
 	[Attribute("1", UIWidgets.CheckBox, "While clearing, garrisoning, or on an attack waypoint, suppression does not slow recognition and the first shot does not wait. An attack recognizes much faster than alerted for the whole order, and its first shot does not wait.", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_SharpCombat;
 
@@ -470,6 +485,11 @@ modded class SCR_BaseGameMode
 			int coverSeek = 0;
 			KK_ReadInt(context, "CoverSeek", coverSeek);
 			m_eKK_CoverSeek = coverSeek;
+			KK_ReadBool(context, "ContactManeuver", m_bKK_AttackContactManeuver);
+			KK_ReadFloat(context, "ContactFlank", m_fKK_AttackContactFlank);
+			KK_ReadFloat(context, "ContactLeash", m_fKK_AttackContactLeash);
+			KK_ReadFloat(context, "ContactMemory", m_fKK_AttackContactMemory);
+			KK_ReadFloat(context, "ContactSpread", m_fKK_AttackContactSpread);
 			context.EndObject();
 		}
 
@@ -693,6 +713,11 @@ modded class SCR_BaseGameMode
 		context.WriteValue("CoverRadius", m_fKK_CoverRadius);
 		context.WriteValue("CoverRotateGap", m_fKK_CoverRotateGap);
 		context.WriteValue("CoverSeek", (int)m_eKK_CoverSeek);
+		context.WriteValue("ContactManeuver", m_bKK_AttackContactManeuver);
+		context.WriteValue("ContactFlank", m_fKK_AttackContactFlank);
+		context.WriteValue("ContactLeash", m_fKK_AttackContactLeash);
+		context.WriteValue("ContactMemory", m_fKK_AttackContactMemory);
+		context.WriteValue("ContactSpread", m_fKK_AttackContactSpread);
 		context.EndObject();
 
 		context.StartObject("Combat");
@@ -974,6 +999,31 @@ modded class SCR_BaseGameMode
 			return KK_ECoverSeek.DESTINATION;
 
 		return KK_ECoverSeek.SITUATION;
+	}
+
+	bool KK_GetAttackContactManeuver()
+	{
+		return m_bKK_AttackContactManeuver;
+	}
+
+	float KK_GetAttackContactFlank()
+	{
+		return Math.Max(m_fKK_AttackContactFlank, 4);
+	}
+
+	float KK_GetAttackContactLeash()
+	{
+		return Math.Max(m_fKK_AttackContactLeash, 8);
+	}
+
+	float KK_GetAttackContactMemory()
+	{
+		return Math.Max(m_fKK_AttackContactMemory, 0);
+	}
+
+	float KK_GetAttackContactSpread()
+	{
+		return Math.Max(m_fKK_AttackContactSpread, 0);
 	}
 
 	float KK_GetGarrisonSearchRadius()
@@ -1291,6 +1341,11 @@ modded class SCR_BaseGameMode
 		else
 			m_eKK_CoverSeek = KK_ECoverSeek.SITUATION;
 	}
+	void KK_SetAttackContactManeuver(bool value) { m_bKK_AttackContactManeuver = value; }
+	void KK_SetAttackContactFlank(float value) { m_fKK_AttackContactFlank = value; }
+	void KK_SetAttackContactLeash(float value) { m_fKK_AttackContactLeash = value; }
+	void KK_SetAttackContactMemory(float value) { m_fKK_AttackContactMemory = value; }
+	void KK_SetAttackContactSpread(float value) { m_fKK_AttackContactSpread = value; }
 	void KK_SetGarrisonSearchRadius(float value) { m_fKK_GarrisonSearchRadius = value; }
 	void KK_SetGarrisonArrivalRadius(float value) { m_fKK_GarrisonArrivalRadius = value; }
 	void KK_SetHoldRadius(float value) { m_fKK_HoldRadius = value; }
