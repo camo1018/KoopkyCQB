@@ -167,7 +167,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// How long the designated man shoots in the open before he runs for cover.
 	protected static const float RETURN_FIRE_MS = 1200;
 	// Inside this, cover loses. He has to shoot.
-	protected static const float CLOSE_THREAT = 9;
+	protected float CloseRange()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return 9;
+
+		return mode.KK_GetAttackCloseRange();
+	}
 	// Men at the point stand this far apart. Closer than this and the
 	// squad stacks on one corner.
 	// After the last target drops, keep the attack in charge this long
@@ -3421,9 +3428,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 		// short burst or the enemy is on top of him. A rotate already
 		// chosen is not that choice again. At the spot, the attack can
 		// have him.
+		// A close man stops the cover sprint even if a rotate was already chosen.
+		bool closeThreat = false;
+		vector closePoint;
+		if (ContactThreat(body, closePoint))
+			closeThreat = FlatDistance(body.GetOrigin(), closePoint) <= CloseRange();
 		bool shootFirst = !planted &&
-			!m_CoverRotating.Contains(agent) &&
-			ShotBeforeCover(agent, body, now);
+			(
+				closeThreat ||
+				(!m_CoverRotating.Contains(agent) && ShotBeforeCover(agent, body, now))
+			);
 		if (planted && CoverLeaveDue(agent, body, now, kind))
 		{
 			vector leftSpot = spot;
@@ -3604,7 +3618,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return false;
 
 		vector threat;
-		if (ContactThreat(body, threat) && FlatDistance(body.GetOrigin(), threat) <= CLOSE_THREAT)
+		if (ContactThreat(body, threat) && FlatDistance(body.GetOrigin(), threat) <= CloseRange())
 			return true;
 
 		if (m_mContactCover.Contains(agent))

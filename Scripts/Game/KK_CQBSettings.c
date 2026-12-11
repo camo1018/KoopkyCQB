@@ -161,6 +161,9 @@ modded class SCR_BaseGameMode
 	[Attribute("2", UIWidgets.EditBox, "Seconds the engaging unit will stop to engage the target before handing off the movement to base AI.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackEngageRepeat;
 
+	[Attribute("9", UIWidgets.EditBox, "Meters. An enemy this close stops a cover sprint and the advance, and the soldier plants to shoot. 0 never stops for range.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_AttackCloseRange;
+
 	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - heard shot. Fire at a man he heard shoot, or at the place the shot came from, when he cannot see the shooter.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageHeardShot;
 
@@ -450,6 +453,7 @@ modded class SCR_BaseGameMode
 			KK_ReadFloat(context, "AttackEngageInitial", m_fKK_AttackEngageInitial);
 			KK_ReadFloat(context, "AttackEngageInterval", m_fKK_AttackEngageInterval);
 			KK_ReadFloat(context, "AttackEngageRepeat", m_fKK_AttackEngageRepeat);
+			KK_ReadFloat(context, "AttackCloseRange", m_fKK_AttackCloseRange);
 			KK_ReadBool(context, "AttackEngageHeardShot", m_bKK_AttackEngageHeardShot);
 			KK_ReadBool(context, "AttackEngageSuspected", m_bKK_AttackEngageSuspected);
 			KK_ReadBool(context, "AttackEngageThreatening", m_bKK_AttackEngageThreatening);
@@ -674,6 +678,7 @@ modded class SCR_BaseGameMode
 		context.WriteValue("AttackEngageInitial", m_fKK_AttackEngageInitial);
 		context.WriteValue("AttackEngageInterval", m_fKK_AttackEngageInterval);
 		context.WriteValue("AttackEngageRepeat", m_fKK_AttackEngageRepeat);
+		context.WriteValue("AttackCloseRange", m_fKK_AttackCloseRange);
 		context.WriteValue("AttackEngageHeardShot", m_bKK_AttackEngageHeardShot);
 		context.WriteValue("AttackEngageSuspected", m_bKK_AttackEngageSuspected);
 		context.WriteValue("AttackEngageThreatening", m_bKK_AttackEngageThreatening);
@@ -891,6 +896,11 @@ modded class SCR_BaseGameMode
 	float KK_GetAttackEngageRepeat()
 	{
 		return Math.Max(m_fKK_AttackEngageRepeat, 0);
+	}
+
+	float KK_GetAttackCloseRange()
+	{
+		return Math.Max(m_fKK_AttackCloseRange, 0);
 	}
 
 	bool KK_GetAttackEngageHeardShot()
@@ -1260,6 +1270,7 @@ modded class SCR_BaseGameMode
 	void KK_SetAttackEngageInitial(float value) { m_fKK_AttackEngageInitial = value; }
 	void KK_SetAttackEngageInterval(float value) { m_fKK_AttackEngageInterval = value; }
 	void KK_SetAttackEngageRepeat(float value) { m_fKK_AttackEngageRepeat = value; }
+	void KK_SetAttackCloseRange(float value) { m_fKK_AttackCloseRange = value; }
 	void KK_SetAttackEngageHeardShot(bool value) { m_bKK_AttackEngageHeardShot = value; }
 	void KK_SetAttackEngageSuspected(bool value) { m_bKK_AttackEngageSuspected = value; }
 	void KK_SetAttackEngageThreatening(bool value) { m_bKK_AttackEngageThreatening = value; }

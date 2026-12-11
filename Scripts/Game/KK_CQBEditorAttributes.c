@@ -91,6 +91,7 @@ class KK_CQBFloatEditorAttribute : SCR_BaseValueListEditorAttribute
 			case 50: return mode.KK_GetAttackEngageInitial();
 			case 51: return mode.KK_GetAttackEngageInterval();
 			case 52: return mode.KK_GetAttackEngageRepeat();
+			case 66: return mode.KK_GetAttackCloseRange();
 			case 53: return mode.KK_GetHeardShot();
 			case 41: return mode.KK_GetRoomCombatRange();
 			case 43: return mode.KK_GetBarrelStuck();
@@ -152,6 +153,7 @@ class KK_CQBFloatEditorAttribute : SCR_BaseValueListEditorAttribute
 			case 50: mode.KK_SetAttackEngageInitial(value); break;
 			case 51: mode.KK_SetAttackEngageInterval(value); break;
 			case 52: mode.KK_SetAttackEngageRepeat(value); break;
+			case 66: mode.KK_SetAttackCloseRange(value); break;
 			case 53: mode.KK_SetHeardShot(value); break;
 			case 41: mode.KK_SetRoomCombatRange(value); break;
 			case 43: mode.KK_SetBarrelStuck(value); break;
@@ -584,6 +586,8 @@ class KK_CQBAttrAttackEngageInitial : KK_CQBFloatEditorAttribute {}
 class KK_CQBAttrAttackEngageInterval : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackEngageRepeat : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackCloseRange : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackEngageHeardShot : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]

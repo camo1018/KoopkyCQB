@@ -5658,11 +5658,23 @@ class KK_GarrisonHold
 		NotePriorityTarget(body, enemy, now);
 
 		// The sprint to cover is the move. A held shot keeps the rifle up,
-		// and an aimed move will not sprint.
+		// and an aimed move will not sprint. A man inside the close range
+		// stops that dash and the plant takes him.
 		if (IsCoverScramble(body))
 		{
-			SetEngageStop(body, false);
-			ReleasePerceivedEnemy(body, false);
+			if (!WithinAttackCloseRange(body, enemy, aim))
+			{
+				SetEngageStop(body, false);
+				ReleasePerceivedEnemy(body, false);
+				return;
+			}
+
+			SetCoverScramble(body, false);
+			SetBoundSprint(body, false);
+			if (!EngageHoldActive(body, now))
+				BeginEngageHold(body, now, Math.Max(EngageInitialMs(), EngageRepeatMs()));
+			SetEngageStop(body, true);
+			HoldEngageShot(body, enemy, aim);
 			return;
 		}
 
@@ -6282,6 +6294,31 @@ class KK_GarrisonHold
 		s_EngageNextStop.Remove(body);
 		s_EngageKnown.Remove(body);
 		s_EngageAim.Remove(body);
+	}
+
+	// Flat distance to a living enemy, or to the aim point when the body is gone.
+	// Zero range never matches.
+	protected static bool WithinAttackCloseRange(IEntity body, IEntity enemy, vector aim)
+	{
+		if (!body)
+			return false;
+
+		float range = 9;
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (mode)
+			range = mode.KK_GetAttackCloseRange();
+		if (range <= 0)
+			return false;
+
+		vector place = aim;
+		if (enemy)
+			place = enemy.GetOrigin();
+		if (place == vector.Zero)
+			return false;
+
+		vector delta = place - body.GetOrigin();
+		delta[1] = 0;
+		return delta.Length() <= range;
 	}
 
 	protected static float EngageInitialMs()
