@@ -171,6 +171,12 @@ modded class SCR_BaseGameMode
 	[Attribute("9", UIWidgets.EditBox, "Meters. An enemy this close stops a cover sprint and the advance, and the soldier plants to shoot. 0 never stops for range.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackCloseRange;
 
+	[Attribute("6", UIWidgets.EditBox, "Seconds after leaving cover on lost contact where re-acquiring contact plants and shoots first instead of immediately sprinting back to cover. 0 always sprints to cover.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_CoverRecontactShoot;
+
+	[Attribute("2.75", UIWidgets.EditBox, "Meters from the cover spot where the soldier drops out of sprint to raise his rifle and can settle into cover.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_CoverStick;
+
 	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - heard shot. Fire at a man he heard shoot, or at the place the shot came from, when he cannot see the shooter.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageHeardShot;
 
@@ -476,6 +482,8 @@ modded class SCR_BaseGameMode
 			KK_ReadFloat(context, "AttackEngageInterval", m_fKK_AttackEngageInterval);
 			KK_ReadFloat(context, "AttackEngageRepeat", m_fKK_AttackEngageRepeat);
 			KK_ReadFloat(context, "AttackCloseRange", m_fKK_AttackCloseRange);
+			KK_ReadFloat(context, "CoverRecontactShoot", m_fKK_CoverRecontactShoot);
+			KK_ReadFloat(context, "CoverStick", m_fKK_CoverStick);
 			KK_ReadBool(context, "AttackEngageHeardShot", m_bKK_AttackEngageHeardShot);
 			KK_ReadBool(context, "AttackEngageSuspected", m_bKK_AttackEngageSuspected);
 			KK_ReadBool(context, "AttackEngageThreatening", m_bKK_AttackEngageThreatening);
@@ -706,6 +714,8 @@ modded class SCR_BaseGameMode
 		context.WriteValue("AttackEngageInterval", m_fKK_AttackEngageInterval);
 		context.WriteValue("AttackEngageRepeat", m_fKK_AttackEngageRepeat);
 		context.WriteValue("AttackCloseRange", m_fKK_AttackCloseRange);
+		context.WriteValue("CoverRecontactShoot", m_fKK_CoverRecontactShoot);
+		context.WriteValue("CoverStick", m_fKK_CoverStick);
 		context.WriteValue("AttackEngageHeardShot", m_bKK_AttackEngageHeardShot);
 		context.WriteValue("AttackEngageSuspected", m_bKK_AttackEngageSuspected);
 		context.WriteValue("AttackEngageThreatening", m_bKK_AttackEngageThreatening);
@@ -943,6 +953,16 @@ modded class SCR_BaseGameMode
 	float KK_GetAttackCloseRange()
 	{
 		return Math.Max(m_fKK_AttackCloseRange, 0);
+	}
+
+	float KK_GetCoverRecontactShoot()
+	{
+		return Math.Max(m_fKK_CoverRecontactShoot, 0);
+	}
+
+	float KK_GetCoverStick()
+	{
+		return Math.Max(m_fKK_CoverStick, 1.25);
 	}
 
 	bool KK_GetAttackEngageHeardShot()
@@ -1368,6 +1388,8 @@ modded class SCR_BaseGameMode
 	void KK_SetAttackEngageInterval(float value) { m_fKK_AttackEngageInterval = value; }
 	void KK_SetAttackEngageRepeat(float value) { m_fKK_AttackEngageRepeat = value; }
 	void KK_SetAttackCloseRange(float value) { m_fKK_AttackCloseRange = value; }
+	void KK_SetCoverRecontactShoot(float value) { m_fKK_CoverRecontactShoot = value; }
+	void KK_SetCoverStick(float value) { m_fKK_CoverStick = value; }
 	void KK_SetAttackEngageHeardShot(bool value) { m_bKK_AttackEngageHeardShot = value; }
 	void KK_SetAttackEngageSuspected(bool value) { m_bKK_AttackEngageSuspected = value; }
 	void KK_SetAttackEngageThreatening(bool value) { m_bKK_AttackEngageThreatening = value; }

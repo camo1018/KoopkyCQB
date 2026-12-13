@@ -181,9 +181,27 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// stops short of the wall and stands in the open.
 	protected static const float COVER_REACH = 1.25;
 	// Once he has planted, a crouch or a bump inside this does not send him again.
-	protected static const float COVER_STICK = 2.75;
+	// Also where he drops out of sprint to raise his rifle as he arrives.
+	protected float CoverStick()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return 2.75;
+
+		return mode.KK_GetCoverStick();
+	}
 	// How long the designated man shoots in the open before he runs for cover.
 	protected static const float RETURN_FIRE_MS = 1200;
+	// After leaving cover on lost contact, shoot first on re-contact inside
+	// this window instead of immediately diving back into cover.
+	protected float CoverRecontactShootMs()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return 6000;
+
+		return mode.KK_GetCoverRecontactShoot() * 1000;
+	}
 	// Inside this, cover loses. He has to shoot.
 	protected float CloseRange()
 	{
@@ -3866,7 +3884,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			gap = FlatDistance(body.GetOrigin(), spot);
 		bool stoppedAtCover = have &&
 			!held &&
-			gap <= COVER_STICK &&
+			gap <= CoverStick() &&
 			m_mContactOrder.Contains(agent) &&
 			m_mContactOrder.Get(agent) >= 0 &&
 			now - m_mContactOrder.Get(agent) >= 400 &&
@@ -4002,6 +4020,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				KK_GarrisonHold.LeanToward(body, vector.Zero);
 			}
 
+			KK_GarrisonHold.PressPerceivedEnemy(agent);
 			return true;
 		}
 
@@ -4025,23 +4044,39 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return true;
 		}
 
-		KK_GarrisonHold.SetCoverScramble(body, true);
-		KK_GarrisonHold.ReleaseEngageFeet(agent);
-		KK_GarrisonHold.SetPinned(body, false);
-		KK_GarrisonHold.SetCoverApproach(body, true);
-		SetContactStance(agent, ECharacterStance.STAND);
-		// Facing the threat turns the dash into a backward walk. The
-		// rifle comes down and the sprint is put back on every pass,
-		// not only when the order is reissued.
-		KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
-		KK_GarrisonHold.ReleaseCombatAim(agent);
-		ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
-		// A stored enemy look outranks the dash. Drop it, then aim the
-		// sprint at the spot until his travel direction takes over.
-		KK_GarrisonHold.ClearPathLook(body);
-		CancelLook(agent);
-		SnapSprintLook(agent, spot);
-		KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
+		// Close to the cover spot, drop out of the sprint so the rifle is
+		// already coming up as he decelerates into cover.
+		bool nearCover = have && gap <= CoverStick();
+		if (nearCover)
+		{
+			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.ReleaseEngageFeet(agent);
+			KK_GarrisonHold.SetPinned(body, false);
+			KK_GarrisonHold.SetCoverApproach(body, true);
+			SetContactStance(agent, ECharacterStance.STAND);
+			ApplyWeaponForSpeed(agent, EMovementType.RUN);
+			KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
+		}
+		else
+		{
+			KK_GarrisonHold.SetCoverScramble(body, true);
+			KK_GarrisonHold.ReleaseEngageFeet(agent);
+			KK_GarrisonHold.SetPinned(body, false);
+			KK_GarrisonHold.SetCoverApproach(body, true);
+			SetContactStance(agent, ECharacterStance.STAND);
+			// Facing the threat turns the dash into a backward walk. The
+			// rifle comes down and the sprint is put back on every pass,
+			// not only when the order is reissued.
+			KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
+			KK_GarrisonHold.ReleaseCombatAim(agent);
+			ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
+			// A stored enemy look outranks the dash. Drop it, then aim the
+			// sprint at the spot until his travel direction takes over.
+			KK_GarrisonHold.ClearPathLook(body);
+			CancelLook(agent);
+			SnapSprintLook(agent, spot);
+			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
+		}
 
 		bool due = !ordered ||
 			now - m_mContactOrder.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
@@ -4076,9 +4111,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	}
 
 	// True while he should shoot before he moves. One man in the pair
-	// does that for a short beat after contact, unless a cover spot is
-	// already waiting. Anyone does it when the enemy is close enough
-	// that running would be the worse choice.
+	// does that for a short beat after contact. Anyone does it when the
+	// enemy is close, or when he just left cover and re-acquired contact.
 	protected bool ShotBeforeCover(AIAgent agent, IEntity body, float now)
 	{
 		if (!agent || !body)
@@ -4088,8 +4122,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (ContactThreat(body, threat) && FlatDistance(body.GetOrigin(), threat) <= CloseRange())
 			return true;
 
-		if (m_mContactCover.Contains(agent))
-			return false;
+		// Just left cover on lost contact: plant and fight instead of
+		// ping-ponging back into cover, unless he just took a hit.
+		if (
+			m_mLeftCoverAt.Contains(agent) &&
+			now - m_mLeftCoverAt.Get(agent) < CoverRecontactShootMs() &&
+			!FreshLandedShot(agent, body)
+		)
+			return true;
 
 		if (!IsReturnFireMan(agent))
 			return false;
