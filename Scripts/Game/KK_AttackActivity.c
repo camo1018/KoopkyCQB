@@ -49,6 +49,8 @@ class KK_AttackMover
 	bool m_bFinal;
 	// Waiting because the next step would leave an engaging pair behind.
 	bool m_bDeviationHold;
+	// Last thing MaintainAgent did with his feet. Verbose draws it.
+	string m_sFeet;
 
 	void KK_AttackMover()
 	{
@@ -628,13 +630,140 @@ class KK_AttackActivity : SCR_AIActivityBase
 		else if (!mover.m_bHasGoal && !pair.m_bHasGoal)
 			why = "picking the next step";
 
-		return string.Format(
+		string line = string.Format(
 			"%1   pair %2   %3\n%4",
 			pace,
 			pair.m_iIndex,
 			role,
 			why
 		);
+
+		if (!KK_GarrisonHold.AttackDebugVerbose())
+			return line;
+
+		return line + "\n" + VerboseLine(agent, pair, mover);
+	}
+
+	// Numbers behind the one-line reason. This is what shows a step that
+	// is ordered while his body is still standing after a fight.
+	protected string VerboseLine(
+		notnull AIAgent agent,
+		notnull KK_AttackPair pair,
+		notnull KK_AttackMover mover)
+	{
+		IEntity body = agent.GetControlledEntity();
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+
+		float dist = -1;
+		vector goal;
+		if (body && WantedGoal(agent, pair, goal))
+			dist = FlatDistance(body.GetOrigin(), goal);
+
+		float speed = 0;
+		if (body)
+			speed = FlatSpeed(agent);
+
+		float still = 0;
+		if (mover.m_fStillSince > 0)
+			still = (now - mover.m_fStillSince) / 1000;
+
+		float ordered = -1;
+		if (mover.m_fLastOrderAt > 0)
+			ordered = (now - mover.m_fLastOrderAt) / 1000;
+
+		string feet = mover.m_sFeet;
+		if (feet == "")
+			feet = "no feet note";
+
+		string stance = "no body";
+		bool pinned = false;
+		bool sprint = false;
+		bool raised = false;
+		if (body)
+		{
+			stance = StanceName(body);
+			pinned = KK_GarrisonHold.IsPinned(body);
+			sprint = KK_GarrisonHold.IsBoundSprint(body);
+			raised = KK_GarrisonHold.WeaponIsRaised(body);
+		}
+
+		float resume = 0;
+		if (pair.m_fResumeAt > now)
+			resume = (pair.m_fResumeAt - now) / 1000;
+
+		string threat = "no threat";
+		vector known;
+		if (ContactManeuverOn() && SquadThreat(known) && body)
+		{
+			float age = 0;
+			if (m_fKnownThreatAt > 0)
+				age = (now - m_fKnownThreatAt) / 1000;
+			threat = string.Format(
+				"threat %1m, known %2s",
+				Math.Round(FlatDistance(body.GetOrigin(), known)),
+				Math.Round(age * 10) * 0.1
+			);
+		}
+		else if (ContactManeuverOn())
+		{
+			threat = "maneuver on, no threat";
+		}
+
+		return string.Format(
+			"%1\ngoal %2m  speed %3  still %4s  order %5s  nudges %6\nstance %7  pin %8  sprint %9  raised %10  climb %11  door %12  plant %13\ncontact %14  pair %15  resume %16s  regroup %17  hold %18  arrived %19\n%20",
+			feet,
+			Math.Round(dist),
+			Math.Round(speed * 10) * 0.1,
+			Math.Round(still * 10) * 0.1,
+			Math.Round(ordered * 10) * 0.1,
+			mover.m_iNudges,
+			stance,
+			Flag(pinned),
+			Flag(sprint),
+			Flag(raised),
+			Flag(KK_AgentMove.CrossingObstacle(agent)),
+			Flag(m_mDoors.Contains(agent) && m_mDoors.Get(agent) != null),
+			Flag(EngagePlantHolds(agent)),
+			Flag(SoldierContact(agent)),
+			Flag(PairEngaging(pair)),
+			Math.Round(resume * 10) * 0.1,
+			Flag(pair.m_bRegroup),
+			Flag(pair.m_bHolding || mover.m_bDeviationHold),
+			Flag(mover.m_bArrived || pair.m_bArrived),
+			threat
+		);
+	}
+
+	protected string StanceName(notnull IEntity body)
+	{
+		CharacterControllerComponent controller = CharacterControllerComponent.Cast(
+			body.FindComponent(CharacterControllerComponent)
+		);
+		if (!controller)
+			return "none";
+
+		if (controller.IsUnconscious())
+			return "down";
+
+		ECharacterStance stance = controller.GetStance();
+		if (stance == ECharacterStance.PRONE)
+			return "prone";
+		if (stance == ECharacterStance.CROUCH)
+			return "crouch";
+		if (stance == ECharacterStance.STAND)
+			return "stand";
+
+		return "other";
+	}
+
+	protected string Flag(bool value)
+	{
+		if (value)
+			return "yes";
+
+		return "no";
 	}
 
 	// Jog keeps the rifle up. A lone pair on Bound uses this path too.
@@ -878,20 +1007,25 @@ class KK_AttackActivity : SCR_AIActivityBase
 			// forever, so the step never came back.
 			if (FlatSpeed(agent) > 0.35)
 			{
+				mover.m_sFeet = "door, walking up";
 				mover.m_fStillSince = now;
 				return;
 			}
+
+			mover.m_sFeet = "door, standing in the frame";
 		}
 
 		vector origin = body.GetOrigin();
 		// A climb is slow, and a high wall holds him on top. That is not a stall.
 		if (KK_AgentMove.CrossingObstacle(agent))
 		{
+			mover.m_sFeet = "climbing, not a stall";
 			mover.m_vStillPosition = origin;
 			mover.m_fStillSince = now;
 		}
 		else if (FlatDistance(origin, mover.m_vStillPosition) > 0.45)
 		{
+			mover.m_sFeet = "moving";
 			mover.m_vStillPosition = origin;
 			mover.m_fStillSince = now;
 		}
@@ -900,6 +1034,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			now - mover.m_fStillSince >= STUCK_MS
 		)
 		{
+			mover.m_sFeet = "stuck, nudging the step";
 			NudgeAgent(agent, pair, mover, speed, now);
 			return;
 		}
@@ -914,6 +1049,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			now - mover.m_fStillSince >= 1500
 		)
 		{
+			mover.m_sFeet = "stood still, nudging the step";
 			NudgeAgent(agent, pair, mover, speed, now);
 			return;
 		}
@@ -923,14 +1059,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 			now - mover.m_fLastOrderAt >= 400
 		)
 		{
+			mover.m_sFeet = "stood still, reissuing the step";
 			IssueAgent(agent, pair, mover, speed, now);
 			return;
 		}
 
 		if (now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
+		{
+			mover.m_sFeet = "reissuing the step";
 			IssueAgent(agent, pair, mover, speed, now);
+		}
 		else
 		{
+			if (mover.m_sFeet == "")
+				mover.m_sFeet = "step is current";
 			KK_AgentMove.SetWantedSpeed(agent, speed);
 			ApplyWeaponForSpeed(agent, speed);
 			if (speed == EMovementType.RUN || speed == EMovementType.WALK)
@@ -998,13 +1140,22 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float now)
 	{
 		if (!agent.GetControlledEntity() || IsReleased(agent) || AtPointCover(agent))
+		{
+			mover.m_sFeet = "issue skipped, released or on the point";
 			return;
+		}
 
 		if (ServingTreatment(agent))
+		{
+			mover.m_sFeet = "issue skipped, treatment";
 			return;
+		}
 
 		if (KK_AgentMove.CrossingObstacle(agent))
+		{
+			mover.m_sFeet = "issue skipped, climbing";
 			return;
+		}
 
 		vector axis;
 		vector right;

@@ -1,3 +1,10 @@
+enum KK_EAttackDebug
+{
+	OFF,
+	BASIC,
+	VERBOSE
+}
+
 enum KK_EClearSpareMode
 {
 	STACK,
@@ -149,8 +156,8 @@ modded class SCR_BaseGameMode
 	[Attribute("1", UIWidgets.CheckBox, "If enabled, a medic leaves an attack push to treat men who are down or still need treatment, behind the squad. Everyone else keeps moving. A live contact keeps them in the fight. With another waypoint queued, the squad waits at the point until those men catch up and the squad has treated what it can.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackMedic;
 
-	[Attribute("0", UIWidgets.CheckBox, "Attack Waypoint Debug", category: "Koopky CQB/Attack")]
-	protected bool m_bKK_AttackDebug;
+	[Attribute("0", UIWidgets.ComboBox, "Off draws nothing. Basic is the pace, the pair, and why his feet are doing what they are doing. Verbose adds the step distance, speed, how long he has stood, and the locks that can hold him after a fight.", "", ParamEnumArray.FromEnum(KK_EAttackDebug), category: "Koopky CQB/Attack")]
+	protected KK_EAttackDebug m_eKK_AttackDebug;
 
 	[Attribute("2", UIWidgets.EditBox, "Upon first contact with an enemy, engaging unit will stop to engage the target for this many seconds before handing off the movement to base AI.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackEngageInitial;
@@ -464,7 +471,7 @@ modded class SCR_BaseGameMode
 			KK_ReadFloat(context, "CoverHandoff", m_fKK_CoverHandoff);
 			KK_ReadBool(context, "AttackEngage", m_bKK_AttackEngage);
 			KK_ReadBool(context, "AttackMedic", m_bKK_AttackMedic);
-			KK_ReadBool(context, "AttackDebug", m_bKK_AttackDebug);
+			KK_ReadAttackDebug(context);
 			KK_ReadFloat(context, "AttackEngageInitial", m_fKK_AttackEngageInitial);
 			KK_ReadFloat(context, "AttackEngageInterval", m_fKK_AttackEngageInterval);
 			KK_ReadFloat(context, "AttackEngageRepeat", m_fKK_AttackEngageRepeat);
@@ -694,7 +701,7 @@ modded class SCR_BaseGameMode
 		context.WriteValue("CoverHandoff", m_fKK_CoverHandoff);
 		context.WriteValue("AttackEngage", m_bKK_AttackEngage);
 		context.WriteValue("AttackMedic", m_bKK_AttackMedic);
-		context.WriteValue("AttackDebug", m_bKK_AttackDebug);
+		context.WriteValue("AttackDebug", KK_GetAttackDebug());
 		context.WriteValue("AttackEngageInitial", m_fKK_AttackEngageInitial);
 		context.WriteValue("AttackEngageInterval", m_fKK_AttackEngageInterval);
 		context.WriteValue("AttackEngageRepeat", m_fKK_AttackEngageRepeat);
@@ -903,9 +910,19 @@ modded class SCR_BaseGameMode
 		return m_bKK_AttackMedic;
 	}
 
-	bool KK_GetAttackDebug()
+	int KK_GetAttackDebug()
 	{
-		return m_bKK_AttackDebug;
+		return KK_ClampAttackDebug(m_eKK_AttackDebug);
+	}
+
+	bool KK_AttackDebugOn()
+	{
+		return KK_GetAttackDebug() != KK_EAttackDebug.OFF;
+	}
+
+	bool KK_AttackDebugVerbose()
+	{
+		return KK_GetAttackDebug() == KK_EAttackDebug.VERBOSE;
 	}
 
 	float KK_GetAttackEngageInitial()
@@ -1316,7 +1333,37 @@ modded class SCR_BaseGameMode
 	void KK_SetCoverHandoff(float value) { m_fKK_CoverHandoff = value; }
 	void KK_SetAttackEngage(bool value) { m_bKK_AttackEngage = value; }
 	void KK_SetAttackMedic(bool value) { m_bKK_AttackMedic = value; }
-	void KK_SetAttackDebug(bool value) { m_bKK_AttackDebug = value; }
+	void KK_SetAttackDebug(int value) { m_eKK_AttackDebug = KK_ClampAttackDebug(value); }
+
+	protected void KK_ReadAttackDebug(notnull SCR_JsonLoadContext context)
+	{
+		int mode = m_eKK_AttackDebug;
+		if (context.ReadValue("AttackDebug", mode))
+		{
+			m_eKK_AttackDebug = KK_ClampAttackDebug(mode);
+			return;
+		}
+
+		bool legacy;
+		if (!context.ReadValue("AttackDebug", legacy))
+			return;
+
+		if (legacy)
+			m_eKK_AttackDebug = KK_EAttackDebug.BASIC;
+		else
+			m_eKK_AttackDebug = KK_EAttackDebug.OFF;
+	}
+
+	protected KK_EAttackDebug KK_ClampAttackDebug(int value)
+	{
+		if (value == KK_EAttackDebug.BASIC)
+			return KK_EAttackDebug.BASIC;
+
+		if (value == KK_EAttackDebug.VERBOSE)
+			return KK_EAttackDebug.VERBOSE;
+
+		return KK_EAttackDebug.OFF;
+	}
 	void KK_SetAttackEngageInitial(float value) { m_fKK_AttackEngageInitial = value; }
 	void KK_SetAttackEngageInterval(float value) { m_fKK_AttackEngageInterval = value; }
 	void KK_SetAttackEngageRepeat(float value) { m_fKK_AttackEngageRepeat = value; }

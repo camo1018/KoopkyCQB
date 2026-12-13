@@ -236,7 +236,6 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 45: return mode.KK_GetPerformanceLog();
 			case 49: return mode.KK_GetAttackEngage();
 			case 54: return mode.KK_GetAttackMedic();
-			case 63: return mode.KK_GetAttackDebug();
 			case 55: return mode.KK_GetAttackEngageHeardShot();
 			case 56: return mode.KK_GetAttackEngageSuspected();
 			case 57: return mode.KK_GetAttackEngageThreatening();
@@ -280,7 +279,6 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 45: mode.KK_SetPerformanceLog(value); break;
 			case 49: mode.KK_SetAttackEngage(value); break;
 			case 54: mode.KK_SetAttackMedic(value); break;
-			case 63: mode.KK_SetAttackDebug(value); break;
 			case 55: mode.KK_SetAttackEngageHeardShot(value); break;
 			case 56: mode.KK_SetAttackEngageSuspected(value); break;
 			case 57: mode.KK_SetAttackEngageThreatening(value); break;
@@ -599,7 +597,70 @@ class KK_CQBAttrAttackEngage : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackMedic : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
-class KK_CQBAttrAttackDebug : KK_CQBBoolEditorAttribute {}
+class KK_CQBAttrAttackDebug : SCR_BaseEditorAttribute
+{
+	[Attribute()]
+	protected ref array<ref SCR_EditorAttributeFloatStringValueHolder> m_aValues;
+
+	override SCR_BaseEditorAttributeVar ReadVariable(
+		Managed item,
+		SCR_AttributesManagerEditorComponent manager)
+	{
+		if (!IsGameMode(item))
+			return null;
+
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return null;
+
+		return SCR_BaseEditorAttributeVar.CreateInt(mode.KK_GetAttackDebug());
+	}
+
+	override void WriteVariable(
+		Managed item,
+		SCR_BaseEditorAttributeVar var,
+		SCR_AttributesManagerEditorComponent manager,
+		int playerID)
+	{
+		Apply(var);
+	}
+
+	override void UpdateInterlinkedVariables(
+		SCR_BaseEditorAttributeVar var,
+		SCR_AttributesManagerEditorComponent manager,
+		bool isInit = false)
+	{
+		super.UpdateInterlinkedVariables(var, manager, isInit);
+
+		if (isInit)
+			return;
+
+		Apply(var);
+	}
+
+	protected void Apply(SCR_BaseEditorAttributeVar var)
+	{
+		if (!var)
+			return;
+
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return;
+
+		mode.KK_SetAttackDebug(var.GetInt());
+	}
+
+	override int GetEntries(notnull array<ref SCR_BaseEditorAttributeEntry> outEntries)
+	{
+		int count = 3;
+		if (m_aValues)
+			count = m_aValues.Count();
+
+		outEntries.Insert(new SCR_EditorAttributePresetEntry(count, false));
+		outEntries.Insert(new SCR_BaseEditorAttributeFloatStringValues(m_aValues));
+		return outEntries.Count();
+	}
+}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackEngageInitial : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]

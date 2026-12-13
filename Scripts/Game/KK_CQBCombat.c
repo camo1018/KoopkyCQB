@@ -6548,7 +6548,16 @@ class KK_GarrisonHold
 		if (!mode)
 			return false;
 
-		return mode.KK_GetAttackDebug();
+		return mode.KK_AttackDebugOn();
+	}
+
+	static bool AttackDebugVerbose()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return false;
+
+		return mode.KK_AttackDebugVerbose();
 	}
 
 	// Medic and patient leave the attack push. Off keeps the whole squad on it.
