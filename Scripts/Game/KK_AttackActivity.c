@@ -4303,21 +4303,43 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return true;
 	}
 
-	// A building waits out the rotate. Weaker cover looks again every few
-	// seconds, and a second while his feet sit in the shot's flyby tube.
+	// A building waits out the rotate unless the flyby comes through the
+	// opening he is posted in. Weaker cover looks again every few seconds,
+	// and a second while his feet sit in the shot's flyby tube.
 	protected bool CoverLeaveDue(AIAgent agent, IEntity body, float now, int kind)
 	{
-		if (kind >= 3)
+		bool exposed = FlybyFromExposedSide(agent, body);
+		if (kind >= 3 && !exposed)
 			return CoverRotateDue(agent, now);
 
 		if (!agent || !m_mCoverHold.Contains(agent))
 			return false;
 
 		float seconds = 4;
-		if (body && KK_GarrisonHold.FiredAt(body))
+		if (exposed || (body && KK_GarrisonHold.FiredAt(body)))
 			seconds = 1;
 
 		return now - m_mCoverHold.Get(agent) >= seconds * 1000 * CoverStagger(agent);
+	}
+
+	// The post faces out the opening. A flyby whose muzzle sits in that arc
+	// is the side the wall does not block. No facing means the shot counts.
+	protected bool FlybyFromExposedSide(AIAgent agent, IEntity body)
+	{
+		vector from;
+		if (!KK_GarrisonHold.ShotFrom(body, from))
+			return false;
+
+		if (!agent || !m_mContactWall.Contains(agent))
+			return true;
+
+		vector wall = m_mContactWall.Get(agent);
+		wall[1] = 0;
+		if (wall.Length() < 0.01)
+			return true;
+
+		wall.Normalize();
+		return vector.Dot(wall, from) > 0.5;
 	}
 
 	// Another man's contact cover is already this close. His own spot does not count.

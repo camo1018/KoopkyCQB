@@ -3967,6 +3967,23 @@ class KK_GarrisonHold
 		);
 	}
 
+	// Flat direction from him back to the muzzle of a flyby that still counts.
+	// The opening he is posted in faces this way when the shot is on his exposed side.
+	static bool ShotFrom(IEntity body, out vector from)
+	{
+		from = vector.Zero;
+		if (!FiredAt(body))
+			return false;
+
+		from = s_HeardPlace.Get(body) - body.GetOrigin();
+		from[1] = 0;
+		if (from.Length() < 0.01)
+			return false;
+
+		from.Normalize();
+		return true;
+	}
+
 	// World time of a bullet that hit this man. A flyby does not count.
 	static bool LandedShotWhen(IEntity body, out float when)
 	{
