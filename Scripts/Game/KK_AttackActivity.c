@@ -3882,10 +3882,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		// chosen is not that choice again. At the spot, the attack can
 		// have him.
 		// A close man stops the cover sprint even if a rotate was already chosen.
-		bool closeThreat = false;
-		vector closePoint;
-		if (ContactThreat(body, closePoint))
-			closeThreat = FlatDistance(body.GetOrigin(), closePoint) <= CloseRange();
+		IEntity closeEnemy;
+		vector closeAim;
+		bool closeThreat = KK_GarrisonHold.SpottedWithinAttackClose(body, closeEnemy, closeAim);
 		bool shootFirst = !planted &&
 			(
 				closeThreat ||

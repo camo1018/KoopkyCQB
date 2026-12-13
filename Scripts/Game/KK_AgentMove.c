@@ -95,6 +95,17 @@ class KK_AgentMove
 		if (KK_GarrisonHold.HealingNow(agent))
 			return;
 
+		// A spotted enemy inside the close range owns his feet. No step,
+		// bound, or cover sprint is allowed to start.
+		IEntity closeEnemy;
+		vector closeAim;
+		if (KK_GarrisonHold.SpottedWithinAttackClose(agent, closeEnemy, closeAim))
+		{
+			Halt(agent);
+			KK_GarrisonHold.PlantCloseOverride(agent);
+			return;
+		}
+
 		if (CrossingObstacle(agent))
 			return;
 
@@ -180,6 +191,18 @@ class KK_AgentMove
 		);
 	}
 
+	// Drops the move that is already running so a close-range plant can take the body.
+	static void Halt(AIAgent agent)
+	{
+		SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(agent);
+		if (!soldier || !soldier.m_UtilityComponent)
+			return;
+
+		SCR_AIMessage_Cancel message = SCR_AIMessage_Cancel.Create(null);
+		message.SetReceiver(agent);
+		soldier.m_UtilityComponent.m_Mailbox.RequestBroadcast(message, agent);
+	}
+
 	static void SetWantedSpeed(
 		notnull AIAgent agent,
 		EMovementType movementType)
@@ -189,6 +212,17 @@ class KK_AgentMove
 
 		if (CrossingObstacle(agent))
 			return;
+
+		if (movementType != EMovementType.IDLE)
+		{
+			IEntity closeEnemy;
+			vector closeAim;
+			if (KK_GarrisonHold.SpottedWithinAttackClose(agent, closeEnemy, closeAim))
+			{
+				KK_GarrisonHold.PlantCloseOverride(agent);
+				return;
+			}
+		}
 
 		KK_GarrisonHold.NoteOrderedSpeed(agent, movementType);
 		KK_GarrisonHold.SyncFeet(agent);

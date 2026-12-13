@@ -5674,6 +5674,25 @@ class KK_GarrisonHold
 		NoteEngageContact(body, now);
 		NotePriorityTarget(body, enemy, now);
 
+		// A spotted man inside the close range owns the body. Cover sprints,
+		// bounds, and the advance step all stop for him.
+		IEntity closeEnemy;
+		vector closeAim;
+		if (SpottedWithinAttackClose(body, closeEnemy, closeAim))
+		{
+			SetCoverScramble(body, false);
+			SetCoverShift(body, false);
+			SetCoverApproach(body, false);
+			SetBoundSprint(body, false);
+			LockSprintMove(body, false);
+			if (!EngageHoldActive(body, now))
+				BeginEngageHold(body, now, Math.Max(EngageInitialMs(), EngageRepeatMs()));
+			PlantForContact(body);
+			RememberEngageAim(body, closeAim);
+			HoldEngageShot(body, closeEnemy, closeAim);
+			return;
+		}
+
 		// The sprint to cover is the move. A held shot keeps the rifle up,
 		// and an aimed move will not sprint. A man inside the close range
 		// stops that dash and the plant takes him.
@@ -6311,6 +6330,101 @@ class KK_GarrisonHold
 		s_EngageNextStop.Remove(body);
 		s_EngageKnown.Remove(body);
 		s_EngageAim.Remove(body);
+	}
+
+	// Any living enemy he can see right now, inside the attack close range.
+	// The selected target can be someone farther off. This one still stops the move.
+	static bool SpottedWithinAttackClose(IEntity soldier, out IEntity enemy, out vector aim)
+	{
+		enemy = null;
+		aim = vector.Zero;
+
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		float range = 9;
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (mode)
+			range = mode.KK_GetAttackCloseRange();
+		if (range <= 0)
+			return false;
+
+		PerceptionComponent perception = PerceptionComponent.Cast(
+			body.FindComponent(PerceptionComponent)
+		);
+		SCR_AICombatComponent combat = SCR_AICombatComponent.Cast(
+			body.FindComponent(SCR_AICombatComponent)
+		);
+		if (!perception || !combat)
+			return false;
+
+		float window = Math.Max(0.5, perception.GetUpdateInterval()) + 0.02;
+		float best = range + 1;
+		bool found = false;
+		if (CloserCloseSpot(body, perception, combat, ETargetCategory.ENEMY, window, range, best, enemy, aim))
+			found = true;
+		if (CloserCloseSpot(body, perception, combat, ETargetCategory.DETECTED, window, range, best, enemy, aim))
+			found = true;
+
+		return found;
+	}
+
+	protected static bool CloserCloseSpot(
+		IEntity body,
+		PerceptionComponent perception,
+		SCR_AICombatComponent combat,
+		ETargetCategory category,
+		float window,
+		float range,
+		out float best,
+		out IEntity enemy,
+		out vector aim)
+	{
+		bool closer = false;
+		s_EngageScan.Clear();
+		perception.GetTargetsList(s_EngageScan, category);
+		foreach (BaseTarget candidate : s_EngageScan)
+		{
+			if (!ContactCurrent(combat, candidate, window, true))
+				continue;
+
+			IEntity who = candidate.GetTargetEntity();
+			if (!IsFightable(who))
+				continue;
+
+			vector delta = who.GetOrigin() - body.GetOrigin();
+			delta[1] = 0;
+			float distance = delta.Length();
+			if (distance > range || distance >= best)
+				continue;
+
+			best = distance;
+			enemy = who;
+			aim = EngageAim(candidate);
+			if (aim == vector.Zero)
+				aim = who.GetOrigin() + Vector(0, 1.2, 0);
+			closer = true;
+		}
+
+		return closer;
+	}
+
+	// Drops the cover dash and the step speed, and locks his feet on the plant.
+	static void PlantCloseOverride(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		SetCoverScramble(body, false);
+		SetCoverShift(body, false);
+		SetCoverApproach(body, false);
+		SetBoundSprint(body, false);
+		LockSprintMove(body, false);
+		PlantForContact(body);
+		NoteOrderedSpeed(body, EMovementType.IDLE);
+		SyncFeet(body);
 	}
 
 	// Flat distance to a living enemy, or to the aim point when the body is gone.
