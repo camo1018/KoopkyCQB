@@ -1067,6 +1067,18 @@ class KK_AttackActivity : SCR_AIActivityBase
 		)
 		{
 			mover.m_sFeet = "stood still, reissuing the step";
+			IEntity stood = agent.GetControlledEntity();
+			vector around;
+			if (
+				stood &&
+				!OnNavmeshNear(mover.m_vGoal) &&
+				AroundRocks(stood, mover.m_vGoal, around)
+			)
+			{
+				mover.m_vGoal = around;
+				mover.m_sFeet = "step was in the rocks, moved onto the mesh";
+			}
+
 			IssueAgent(agent, pair, mover, speed, now);
 			return;
 		}
@@ -1948,10 +1960,102 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		float goalAlong = vector.Dot(goal - m_vOrigin, axis);
 		float adjustedAlong = vector.Dot(adjusted - m_vOrigin, axis);
+		// A shorter point is the near side of a climb, and the far side is
+		// the one he was given. An off-mesh point in the rocks is not a
+		// climb. Pull that one onto ground he can actually path to.
 		if (adjustedAlong + 0.75 < goalAlong)
+		{
+			if (OnNavmeshNear(goal))
+				return goal;
+
+			vector around;
+			if (body && AroundRocks(body, goal, around))
+				return around;
+
 			return goal;
+		}
 
 		return adjusted;
+	}
+
+	// True when this point is already on the mesh, not merely near a search
+	// that failed and handed the same point back.
+	protected bool OnNavmeshNear(vector position)
+	{
+		if (!m_Pathfinding)
+			return true;
+
+		vector corrected;
+		if (!m_Pathfinding.GetClosestPositionOnNavmesh(
+			position,
+			Vector(3, 4, 3),
+			corrected
+		))
+		{
+			return false;
+		}
+
+		return FlatDistance(position, corrected) <= 4;
+	}
+
+	// Farthest walkable point between him and a goal the mesh does not have.
+	// Samples step back toward him and out to either side, so a rock face
+	// does not keep the order inside the stone.
+	protected bool AroundRocks(notnull IEntity body, vector goal, out vector landed)
+	{
+		landed = goal;
+		if (!m_Pathfinding)
+			return false;
+
+		vector origin = body.GetOrigin();
+		vector flat = goal - origin;
+		flat[1] = 0;
+		float distance = flat.Length();
+		if (distance < 6)
+			return false;
+
+		flat = flat / distance;
+		vector side = Vector(-flat[2], 0, flat[0]);
+		float bestAhead = 6;
+		bool found = false;
+
+		for (float back = 0; back <= distance - 6; back = back + 4)
+		{
+			vector base = goal - (flat * back);
+			base[1] = origin[1];
+
+			for (int lane = -2; lane <= 2; lane++)
+			{
+				vector sample = base + (side * (8 * lane));
+				sample[1] = origin[1];
+				vector corrected;
+				if (!m_Pathfinding.GetClosestPositionOnNavmesh(
+					sample,
+					Vector(4, 4, 4),
+					corrected
+				))
+				{
+					continue;
+				}
+
+				if (FlatDistance(sample, corrected) > 5)
+					continue;
+
+				float ahead = vector.Dot(corrected - origin, flat);
+				if (ahead < bestAhead)
+					continue;
+
+				bestAhead = ahead;
+				landed = corrected;
+				found = true;
+			}
+
+			// The first ring that has ground is the one closest to the goal.
+			if (found)
+				return true;
+		}
+
+		return false;
 	}
 
 	protected IEntity PairBody(notnull KK_AttackPair pair)
