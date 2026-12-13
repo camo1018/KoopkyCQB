@@ -174,6 +174,9 @@ modded class SCR_BaseGameMode
 	[Attribute("6", UIWidgets.EditBox, "Seconds after leaving cover on lost contact where re-acquiring contact plants and shoots first instead of immediately sprinting back to cover. 0 always sprints to cover.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverRecontactShoot;
 
+	[Attribute("1.2", UIWidgets.EditBox, "Seconds the designated man in a pair shoots in the open after contact before he runs for cover. 0 sends him to cover immediately.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_ReturnFire;
+
 	[Attribute("2.75", UIWidgets.EditBox, "Meters from the cover spot where the soldier drops out of sprint to raise his rifle and can settle into cover.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverStick;
 
@@ -483,6 +486,7 @@ modded class SCR_BaseGameMode
 			KK_ReadFloat(context, "AttackEngageRepeat", m_fKK_AttackEngageRepeat);
 			KK_ReadFloat(context, "AttackCloseRange", m_fKK_AttackCloseRange);
 			KK_ReadFloat(context, "CoverRecontactShoot", m_fKK_CoverRecontactShoot);
+			KK_ReadFloat(context, "ReturnFire", m_fKK_ReturnFire);
 			KK_ReadFloat(context, "CoverStick", m_fKK_CoverStick);
 			KK_ReadBool(context, "AttackEngageHeardShot", m_bKK_AttackEngageHeardShot);
 			KK_ReadBool(context, "AttackEngageSuspected", m_bKK_AttackEngageSuspected);
@@ -715,6 +719,7 @@ modded class SCR_BaseGameMode
 		context.WriteValue("AttackEngageRepeat", m_fKK_AttackEngageRepeat);
 		context.WriteValue("AttackCloseRange", m_fKK_AttackCloseRange);
 		context.WriteValue("CoverRecontactShoot", m_fKK_CoverRecontactShoot);
+		context.WriteValue("ReturnFire", m_fKK_ReturnFire);
 		context.WriteValue("CoverStick", m_fKK_CoverStick);
 		context.WriteValue("AttackEngageHeardShot", m_bKK_AttackEngageHeardShot);
 		context.WriteValue("AttackEngageSuspected", m_bKK_AttackEngageSuspected);
@@ -958,6 +963,11 @@ modded class SCR_BaseGameMode
 	float KK_GetCoverRecontactShoot()
 	{
 		return Math.Max(m_fKK_CoverRecontactShoot, 0);
+	}
+
+	float KK_GetReturnFire()
+	{
+		return Math.Max(m_fKK_ReturnFire, 0);
 	}
 
 	float KK_GetCoverStick()
@@ -1389,6 +1399,7 @@ modded class SCR_BaseGameMode
 	void KK_SetAttackEngageRepeat(float value) { m_fKK_AttackEngageRepeat = value; }
 	void KK_SetAttackCloseRange(float value) { m_fKK_AttackCloseRange = value; }
 	void KK_SetCoverRecontactShoot(float value) { m_fKK_CoverRecontactShoot = value; }
+	void KK_SetReturnFire(float value) { m_fKK_ReturnFire = value; }
 	void KK_SetCoverStick(float value) { m_fKK_CoverStick = value; }
 	void KK_SetAttackEngageHeardShot(bool value) { m_bKK_AttackEngageHeardShot = value; }
 	void KK_SetAttackEngageSuspected(bool value) { m_bKK_AttackEngageSuspected = value; }

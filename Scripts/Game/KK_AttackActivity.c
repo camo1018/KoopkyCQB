@@ -191,7 +191,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return mode.KK_GetCoverStick();
 	}
 	// How long the designated man shoots in the open before he runs for cover.
-	protected static const float RETURN_FIRE_MS = 1200;
+	protected float ReturnFireMs()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return 1200;
+
+		return mode.KK_GetReturnFire() * 1000;
+	}
 	// After leaving cover on lost contact, shoot first on re-contact inside
 	// this window instead of immediately diving back into cover.
 	protected float CoverRecontactShootMs()
@@ -4137,7 +4144,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!m_mReturnFireSince.Contains(agent))
 			m_mReturnFireSince.Set(agent, now);
 
-		return now - m_mReturnFireSince.Get(agent) < RETURN_FIRE_MS;
+		return now - m_mReturnFireSince.Get(agent) < ReturnFireMs();
 	}
 
 	// The first man in the pair who can still fight. The others go to cover.
