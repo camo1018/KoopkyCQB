@@ -711,21 +711,27 @@ class KK_AttackActivity : SCR_AIActivityBase
 			threat = "maneuver on, no threat";
 		}
 
-		return string.Format(
-			"%1\ngoal %2m  speed %3  still %4s  order %5s  nudges %6\nstance %7  pin %8  sprint %9  raised %10  climb %11  door %12  plant %13\ncontact %14  pair %15  resume %16s  regroup %17  hold %18  arrived %19\n%20",
+		string move = string.Format(
+			"%1\ngoal %2m  speed %3  still %4s  order %5s  nudges %6",
 			feet,
 			Math.Round(dist),
 			Math.Round(speed * 10) * 0.1,
 			Math.Round(still * 10) * 0.1,
 			Math.Round(ordered * 10) * 0.1,
-			mover.m_iNudges,
+			mover.m_iNudges
+		);
+		string bodyLine = string.Format(
+			"stance %1  pin %2  sprint %3  raised %4  climb %5  door %6  plant %7",
 			stance,
 			Flag(pinned),
 			Flag(sprint),
 			Flag(raised),
 			Flag(KK_AgentMove.CrossingObstacle(agent)),
 			Flag(m_mDoors.Contains(agent) && m_mDoors.Get(agent) != null),
-			Flag(EngagePlantHolds(agent)),
+			Flag(EngagePlantHolds(agent))
+		);
+		string fight = string.Format(
+			"contact %1  pair %2  resume %3s  regroup %4  hold %5  arrived %6\n%7",
 			Flag(SoldierContact(agent)),
 			Flag(PairEngaging(pair)),
 			Math.Round(resume * 10) * 0.1,
@@ -734,6 +740,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			Flag(mover.m_bArrived || pair.m_bArrived),
 			threat
 		);
+		return move + "\n" + bodyLine + "\n" + fight;
 	}
 
 	protected string StanceName(notnull IEntity body)
