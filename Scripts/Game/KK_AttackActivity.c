@@ -4041,12 +4041,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 		KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
 		KK_GarrisonHold.ReleaseCombatAim(agent);
 		ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
-		// A look at the enemy, or at the straight line to the spot, turns
-		// the dash into a backward walk. The move owns facing. The rifle
-		// comes down once; repeating the lower restarts the pose.
+		// A stored enemy look outranks the dash. Drop it, then aim the
+		// sprint at the spot until his travel direction takes over.
 		KK_GarrisonHold.ClearPathLook(body);
-		KK_GarrisonHold.ClearSprintLook(body);
 		CancelLook(agent);
+		SnapSprintLook(agent, spot);
 		KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
 
 		bool due = !ordered ||

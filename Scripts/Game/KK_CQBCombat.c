@@ -295,8 +295,10 @@ modded class SCR_AICombatComponent
 			m_SelectedTargetVisible = false;
 			outCurrentTarget = null;
 			outSelectedTargetChanged = false;
+			// A leftover enemy point stays in the destination. He sprints
+			// until that point is beside him, then he walks backward at it.
 			vector lane;
-			if (KK_GarrisonHold.GetSprintLook(GetOwner(), lane))
+			if (KK_GarrisonHold.SprintFacing(GetOwner(), lane))
 				m_SelectedTargetDestinationPos = lane;
 			return;
 		}
@@ -8286,6 +8288,43 @@ class KK_GarrisonHold
 			return false;
 
 		look = s_SprintLook.Get(body);
+		return true;
+	}
+
+	// Where the sprint should look. A moving body faces its travel, so a
+	// bend in the path does not leave him aimed at the man he left.
+	// Before he is moving, the stored lane is the cover spot.
+	static bool SprintFacing(IEntity soldier, out vector look)
+	{
+		look = vector.Zero;
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		vector origin = body.GetOrigin();
+		Physics physics = body.GetPhysics();
+		if (physics)
+		{
+			vector flat = physics.GetVelocity();
+			flat[1] = 0;
+			if (flat.Length() > 2)
+			{
+				flat.Normalize();
+				look = origin + Vector(0, 1.6, 0) + (flat * 12);
+				return true;
+			}
+		}
+
+		if (GetSprintLook(body, look))
+			return true;
+
+		vector forward = body.VectorToParent(Vector(0, 0, 1));
+		forward[1] = 0;
+		if (forward.Length() < 0.1)
+			return false;
+
+		forward.Normalize();
+		look = origin + Vector(0, 1.6, 0) + (forward * 12);
 		return true;
 	}
 
