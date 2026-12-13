@@ -3933,6 +3933,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 				reach = 40;
 			}
 			bool shifted = PickContactCover(body, spot, wall, kind, minKind, reach, SeekCoverTowardPoint(), away);
+			if (!shifted && shotLeave && away > 0)
+				shifted = PickContactCover(body, spot, wall, kind, minKind, reach, SeekCoverTowardPoint(), 0);
 			m_bSkipCover = false;
 			if (!shifted)
 			{
