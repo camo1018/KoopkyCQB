@@ -4014,14 +4014,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 		KK_GarrisonHold.LeanToward(body, vector.Zero);
 		m_mCoverHold.Remove(agent);
 
-		// He shoots where he stands for this pass. The attack stays above
-		// the cover order, and engage keeps his feet.
+		// He shoots where he stands. The cover sprint is a move that
+		// outranks attack, so it has to be cancelled or he runs through
+		// the man in front of him.
 		if (shootFirst)
 		{
 			KK_GarrisonHold.SetCoverScramble(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, false);
+			KK_GarrisonHold.SetBoundSprint(body, false);
+			KK_GarrisonHold.LockSprintMove(body, false);
+			CancelAgent(agent);
+			KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
 			KK_GarrisonHold.PlantForContact(body);
 			ApplyWeaponForSpeed(agent, EMovementType.IDLE);
+			KK_GarrisonHold.RaiseAfterSprint(agent);
 			return true;
 		}
 
