@@ -213,6 +213,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// while the rifle is still down.
 	protected static const float OVERWATCH_RAISE_MS = 800;
 	protected static const float STUCK_MS = 8000;
+	// Standing on a step this long means the path never started. Shorter
+	// than this, a gate or a fence is still being solved, and a sideways
+	// nudge replaces that request.
+	protected static const float STAND_NUDGE_MS = 5000;
 	protected static const float EMPTY_MS = 10000;
 	protected static const float SCAN_AHEAD = 40;
 	protected static const float SCAN_ASIDE = 30;
@@ -1046,14 +1050,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		// The step is on the books and he is standing. A failed move, or a
-		// goal on the far side of a wall, used to wait out the full reissue
-		// and then the long stuck timer. Put the jog back as soon as he stops.
+		// The step is on the books and he is standing. Reissuing inside a
+		// few hundred milliseconds cancels the path the base AI just asked
+		// for. Wait out the reissue interval, and only then move the goal.
 		bool standing = !KK_AgentMove.CrossingObstacle(agent) && FlatSpeed(agent) <= 0.35;
 		if (
 			standing &&
 			mover.m_fStillSince > 0 &&
-			now - mover.m_fStillSince >= 1500
+			now - mover.m_fStillSince >= STAND_NUDGE_MS
 		)
 		{
 			mover.m_sFeet = "stood still, nudging the step";
@@ -1061,15 +1065,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		if (
-			standing &&
-			now - mover.m_fLastOrderAt >= 400
-		)
+		if (now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
 		{
-			mover.m_sFeet = "stood still, reissuing the step";
+			mover.m_sFeet = "reissuing the step";
 			IEntity stood = agent.GetControlledEntity();
 			vector around;
 			if (
+				standing &&
 				stood &&
 				!OnNavmeshNear(mover.m_vGoal) &&
 				AroundRocks(stood, mover.m_vGoal, around)
@@ -1079,13 +1081,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 				mover.m_sFeet = "step was in the rocks, moved onto the mesh";
 			}
 
-			IssueAgent(agent, pair, mover, speed, now);
-			return;
-		}
-
-		if (now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
-		{
-			mover.m_sFeet = "reissuing the step";
 			IssueAgent(agent, pair, mover, speed, now);
 		}
 		else
