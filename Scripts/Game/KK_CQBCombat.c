@@ -8154,6 +8154,17 @@ class KK_GarrisonHold
 		s_SprintLook.Set(body, look);
 	}
 
+	// Drops a stored sprint look without touching the current look action.
+	// The cover dash cancels that look itself so the move can face the path.
+	static void ClearSprintLook(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		s_SprintLook.Remove(body);
+	}
+
 	static bool GetSprintLook(IEntity soldier, out vector look)
 	{
 		IEntity body = CharacterBody(soldier);

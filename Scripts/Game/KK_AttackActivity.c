@@ -4036,9 +4036,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 		KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
 		KK_GarrisonHold.ReleaseCombatAim(agent);
 		ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
-		SetWeapon(agent, false);
+		// A look at the enemy, or at the straight line to the spot, turns
+		// the dash into a backward walk. The move owns facing. The rifle
+		// comes down once; repeating the lower restarts the pose.
+		KK_GarrisonHold.ClearPathLook(body);
+		KK_GarrisonHold.ClearSprintLook(body);
+		CancelLook(agent);
 		KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
-		SnapSprintLook(agent, spot);
 
 		bool due = !ordered ||
 			now - m_mContactOrder.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
@@ -6181,7 +6185,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 				body.FindComponent(CharacterControllerComponent)
 			);
 
-		if (controller)
+		if (!controller)
+			return;
+
+		// Repeating a lower restarts the pose and cuts the sprint.
+		if (!raised && controller.IsWeaponADS())
+			controller.SetWeaponADS(false);
+
+		if (controller.IsWeaponRaised() != raised)
 			controller.SetWeaponRaised(raised);
 	}
 
