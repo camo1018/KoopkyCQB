@@ -6237,7 +6237,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent)
 			return "?";
 
-		return KK_CQBCombat.SoldierLabel(agent.GetControlledEntity());
+		return KK_GarrisonHold.SoldierLabel(agent.GetControlledEntity());
 	}
 
 	// The short reason over his head. Printed when it changes, so a hold
@@ -6258,7 +6258,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 					continue;
 
 				string why = ThoughtLine(agent, pair);
-				why = why.Replace("\n", " | ");
+				why.Replace("\n", " | ");
 				LogSoldierOnce(
 					agent,
 					why,
