@@ -5927,7 +5927,8 @@ class KK_GarrisonHold
 	}
 
 	// Entity id plus the prefab. GetName() is empty on these characters.
-	protected static string SoldierLabel(IEntity body)
+	// The attack panel prints this same text so a line in the log is that man.
+	static string SoldierLabel(IEntity body)
 	{
 		if (!body)
 			return "?";

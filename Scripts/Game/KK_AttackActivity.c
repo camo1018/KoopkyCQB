@@ -159,6 +159,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected vector m_vKnownThreat;
 	protected float m_fKnownThreatAt;
 	protected bool m_bKnownThreat;
+	// Debug log. Threat, gap, and engaging holds print on the edge only.
+	protected bool m_bThreatLogged;
+	protected vector m_vLoggedThreat;
+	protected bool m_bLoggedAllEngaging;
+	protected bool m_bLoggedGap;
+	protected ref map<AIAgent, string> m_mLogNote = new map<AIAgent, string>();
 	// Set by the last PlanGoal call. The mover copies it onto its own step.
 	protected bool m_bLastPlanFinal;
 	protected float m_fEmptySince;
@@ -403,6 +409,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		bool pushFinished = squadAtPoint || (medic && fightersIn);
 		if (holdAtPoint && pushFinished)
 		{
+			if (!m_bAtPoint && SCR_BaseGameMode.KK_LogEnabled())
+				Print("KK: Attack squad is on the point and holding");
+
 			m_bAtPoint = true;
 			DrawAttackDebug();
 			return GetPriority();
@@ -430,6 +439,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!m_aThoughts)
 			m_aThoughts = new array<ref KK_AttackThought>();
 		m_aThoughts.Clear();
+
+		LogSoldierReasons();
 
 		if (!KK_GarrisonHold.AttackDebugEnabled())
 		{
@@ -638,6 +649,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			why = "on the point, fighting";
 		else if (ServingTreatment(agent))
 			why = "treatment";
+		else if (SoldierContact(agent) && !m_mContactCover.Contains(agent))
+			why = "contact, no cover found";
 		else if (m_mContactCover.Contains(agent))
 			why = "contact, running to cover";
 		else if (mover.m_bDeviationHold)
@@ -660,7 +673,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			why = "picking the next step";
 
 		string line = string.Format(
-			"%1   pair %2   %3\n%4",
+			"%1\n%2   pair %3   %4\n%5",
+			SoldierName(agent),
 			pace,
 			pair.m_iIndex,
 			role,
@@ -1003,6 +1017,18 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 				mover.m_vGoal = mover.m_vGoal + (right * buddy);
 				mover.m_vGoal[1] = stepped[1];
+
+				if (SCR_BaseGameMode.KK_LogEnabled())
+				{
+					PrintFormat(
+						"KK: Attack %1 pair %2 contact step flank %3 leash %4 goal %5",
+						SoldierName(agent),
+						pair.m_iIndex,
+						ContactFlank(),
+						ContactLeash(),
+						mover.m_vGoal
+					);
+				}
 			}
 		}
 
@@ -1149,9 +1175,29 @@ class KK_AttackActivity : SCR_AIActivityBase
 			mover.m_iNudges = 0;
 
 			if (SCR_BaseGameMode.KK_LogEnabled())
-				Print("KK: Attack soldier skipped a stuck step");
+			{
+				PrintFormat(
+					"KK: Attack %1 pair %2 skipped a stuck step at %3 (%4)",
+					SoldierName(agent),
+					pair.m_iIndex,
+					agent.GetControlledEntity().GetOrigin(),
+					mover.m_sFeet
+				);
+			}
 
 			return;
+		}
+
+		if (SCR_BaseGameMode.KK_LogEnabled())
+		{
+			PrintFormat(
+				"KK: Attack %1 pair %2 nudge %3 at %4 (%5)",
+				SoldierName(agent),
+				pair.m_iIndex,
+				mover.m_iNudges,
+				agent.GetControlledEntity().GetOrigin(),
+				mover.m_sFeet
+			);
 		}
 
 		vector axis;
@@ -1362,7 +1408,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		// Every pair is engaging. Nobody bounds until one of them is clear.
 		if (EngagingPairsHold(now))
+		{
+			m_bLoggedGap = false;
 			return;
+		}
+
+		m_bLoggedAllEngaging = false;
 
 		// The runner is already as far ahead as the gap allows. A pair
 		// still short of that line takes the bound. If none is, they wait.
@@ -1373,10 +1424,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_iRunner = closer;
 			else
 			{
+				if (!m_bLoggedGap && SCR_BaseGameMode.KK_LogEnabled())
+					PrintFormat("KK: Attack gap hold, runner pair %1 is at the cap", m_iRunner);
+
+				m_bLoggedGap = true;
 				HoldGap(now);
 				return;
 			}
 		}
+
+		m_bLoggedGap = false;
 
 		if (!RunnerIsLive())
 			return;
@@ -1671,6 +1728,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		pair.m_bPaused = false;
 		pair.m_bHasGoal = false;
 		StopPair(pair);
+
+		if (SCR_BaseGameMode.KK_LogEnabled())
+			PrintFormat("KK: Attack pair %1 holding overwatch", pair.m_iIndex);
 	}
 
 	// Bound overwatch. The sprint left the rifle down. Crouch first, then
@@ -1770,12 +1830,23 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (SCR_BaseGameMode.KK_LogEnabled())
 			{
 				PrintFormat(
-					"KK: Attack pair %1 skipped a stuck bound",
-					pair.m_iIndex
+					"KK: Attack pair %1 skipped a stuck bound at %2",
+					pair.m_iIndex,
+					PairCenter(pair)
 				);
 			}
 
 			return;
+		}
+
+		if (SCR_BaseGameMode.KK_LogEnabled())
+		{
+			PrintFormat(
+				"KK: Attack pair %1 nudge %2 at %3",
+				pair.m_iIndex,
+				pair.m_iNudges,
+				PairCenter(pair)
+			);
 		}
 
 		vector axis;
@@ -1949,6 +2020,22 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_fKnownThreatAt = now;
 			m_bKnownThreat = true;
 			threat = m_vKnownThreat;
+			if (
+				SCR_BaseGameMode.KK_LogEnabled() &&
+				(
+					!m_bThreatLogged ||
+					FlatDistance(m_vLoggedThreat, threat) >= 12
+				)
+			)
+			{
+				m_bThreatLogged = true;
+				m_vLoggedThreat = threat;
+				PrintFormat(
+					"KK: Attack threat known at %1 from %2",
+					threat,
+					count
+				);
+			}
 			return true;
 		}
 
@@ -1957,7 +2044,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		float memory = m_AttackWaypoint.GetContactMemory() * 1000;
 		if (memory <= 0 || now - m_fKnownThreatAt > memory)
+		{
+			if (m_bThreatLogged && SCR_BaseGameMode.KK_LogEnabled())
+				Print("KK: Attack threat memory expired");
+
+			m_bThreatLogged = false;
 			return false;
+		}
 
 		threat = m_vKnownThreat;
 		return true;
@@ -3485,6 +3578,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			if (PairEngaging(pair))
 			{
+				if (!pair.m_bWasEngaging && SCR_BaseGameMode.KK_LogEnabled())
+					PrintFormat("KK: Attack pair %1 engaging, step waits", pair.m_iIndex);
+
 				pair.m_bWasEngaging = true;
 				pair.m_fResumeAt = 0;
 				continue;
@@ -3495,16 +3591,32 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			if (wait <= 0)
 			{
+				if (SCR_BaseGameMode.KK_LogEnabled())
+					PrintFormat("KK: Attack pair %1 contact ended, stepping again", pair.m_iIndex);
+
 				pair.m_bWasEngaging = false;
 				pair.m_fResumeAt = 0;
 				continue;
 			}
 
 			if (pair.m_fResumeAt <= 0)
+			{
 				pair.m_fResumeAt = now;
+				if (SCR_BaseGameMode.KK_LogEnabled())
+				{
+					PrintFormat(
+						"KK: Attack pair %1 contact ended, resume in %2s",
+						pair.m_iIndex,
+						wait / 1000
+					);
+				}
+			}
 
 			if (now - pair.m_fResumeAt >= wait)
 			{
+				if (SCR_BaseGameMode.KK_LogEnabled())
+					PrintFormat("KK: Attack pair %1 resume wait finished", pair.m_iIndex);
+
 				pair.m_bWasEngaging = false;
 				pair.m_fResumeAt = 0;
 			}
@@ -3538,7 +3650,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected bool EngagingPairsHold(float now)
 	{
 		if (IsTakeCover() || !KK_GarrisonHold.AttackEngageEnabled())
+		{
+			m_bLoggedAllEngaging = false;
 			return false;
+		}
 
 		bool any = false;
 
@@ -3559,11 +3674,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 					m_iRunner = free;
 			}
 
+			m_bLoggedAllEngaging = false;
 			return false;
 		}
 
 		if (!any)
+		{
+			m_bLoggedAllEngaging = false;
 			return false;
+		}
+
+		if (!m_bLoggedAllEngaging && SCR_BaseGameMode.KK_LogEnabled())
+			Print("KK: Attack every pair is engaging, bounds wait");
+
+		m_bLoggedAllEngaging = true;
 
 		foreach (KK_AttackPair pair : m_aPairs)
 		{
@@ -3768,6 +3892,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 		mover.m_bDeviationHold = true;
 		mover.m_bHasGoal = false;
 		mover.m_bPaused = true;
+
+		if (SCR_BaseGameMode.KK_LogEnabled())
+		{
+			PrintFormat(
+				"KK: Attack %1 held, the next step would leave an engaging pair behind",
+				SoldierName(agent)
+			);
+		}
 	}
 
 	// Engaging pairs keep the fight. Pairs at the gap wait on their lane.
@@ -3882,6 +4014,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 				BindCoverPost(agent);
 				m_BarrelStand.RemoveItem(agent);
 				have = true;
+
+				if (SCR_BaseGameMode.KK_LogEnabled())
+				{
+					PrintFormat(
+						"KK: Attack %1 cover kind %2 at %3 toward %4",
+						SoldierName(agent),
+						kind,
+						spot,
+						CoverSeekName()
+					);
+				}
 			}
 		}
 
@@ -4997,8 +5140,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float now = 0;
 		if (GetGame() && GetGame().GetWorld())
 			now = GetGame().GetWorld().GetWorldTime();
-		m_mLeftCover.Set(agent, m_mContactCover.Get(agent));
+		vector left = m_mContactCover.Get(agent);
+		m_mLeftCover.Set(agent, left);
 		m_mLeftCoverAt.Set(agent, now);
+
+		if (SCR_BaseGameMode.KK_LogEnabled())
+			PrintFormat("KK: Attack %1 left cover at %2", SoldierName(agent), left);
 	}
 
 	protected void NoteLeftCover(AIAgent agent)
@@ -5566,7 +5713,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 					if (!KK_GarrisonHold.AttackEngageEnabled())
 					{
 						YieldSoldier(agent);
-						m_Released.Insert(agent);
+						NoteReleased(agent);
 						continue;
 					}
 
@@ -6066,6 +6213,91 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return true;
 	}
 
+	protected string PaceName(KK_EAttackPace pace)
+	{
+		if (pace == KK_EAttackPace.BOUND)
+			return "bound";
+		if (pace == KK_EAttackPace.TAKE_COVER)
+			return "take cover";
+
+		return "advance";
+	}
+
+	protected string CoverSeekName()
+	{
+		if (SeekCoverTowardPoint())
+			return "the point";
+
+		return "the threat";
+	}
+
+	// Same text as the combat log and the first line of the attack panel.
+	protected string SoldierName(AIAgent agent)
+	{
+		if (!agent)
+			return "?";
+
+		return KK_CQBCombat.SoldierLabel(agent.GetControlledEntity());
+	}
+
+	// The short reason over his head. Printed when it changes, so a hold
+	// that lasts many evaluations is one line.
+	protected void LogSoldierReasons()
+	{
+		if (!SCR_BaseGameMode.KK_LogEnabled())
+			return;
+
+		foreach (KK_AttackPair pair : m_aPairs)
+		{
+			if (!pair)
+				continue;
+
+			foreach (AIAgent agent : pair.m_aAgents)
+			{
+				if (!agent || !agent.GetControlledEntity())
+					continue;
+
+				string why = ThoughtLine(agent, pair);
+				why = why.Replace("\n", " | ");
+				LogSoldierOnce(
+					agent,
+					why,
+					string.Format(
+						"KK: Attack %1 pair %2 %3",
+						SoldierName(agent),
+						pair.m_iIndex,
+						why
+					)
+				);
+			}
+		}
+	}
+
+	protected void LogSoldierOnce(AIAgent agent, string key, string line)
+	{
+		if (!agent || !SCR_BaseGameMode.KK_LogEnabled())
+			return;
+
+		if (m_mLogNote.Contains(agent) && m_mLogNote.Get(agent) == key)
+			return;
+
+		m_mLogNote.Set(agent, key);
+		Print(line);
+	}
+
+	protected void NoteReleased(AIAgent agent)
+	{
+		if (!agent)
+			return;
+
+		bool already = m_Released.Contains(agent);
+		m_Released.Insert(agent);
+		if (already || !SCR_BaseGameMode.KK_LogEnabled())
+			return;
+
+		PrintFormat("KK: Attack %1 released at the point", SoldierName(agent));
+	}
+
 	protected void NotePaceChange()
 	{
 		if (!m_AttackWaypoint)
@@ -6074,6 +6306,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		KK_EAttackPace pace = m_AttackWaypoint.GetPace();
 		if (m_bPaceSet && pace == m_eApplied)
 			return;
+
+		if (SCR_BaseGameMode.KK_LogEnabled())
+			PrintFormat("KK: Attack pace %1", PaceName(pace));
 
 		m_bPaceSet = true;
 		m_eApplied = pace;
@@ -6636,8 +6871,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		foreach (AIAgent agent : next)
 		{
-			if (!m_Treatment.Contains(agent))
-				PullOffPush(agent);
+			if (m_Treatment.Contains(agent))
+				continue;
+
+			PullOffPush(agent);
+			if (SCR_BaseGameMode.KK_LogEnabled())
+			{
+				string role = "held for treatment";
+				if (agent == medic)
+					role = "pulled off as medic";
+				PrintFormat("KK: Attack %1 %2", SoldierName(agent), role);
+			}
 		}
 
 		m_Treatment.Clear();
