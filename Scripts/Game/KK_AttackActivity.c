@@ -649,6 +649,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			why = "on the point, fighting";
 		else if (ServingTreatment(agent))
 			why = "treatment";
+		else if (KK_GarrisonHold.HealingNow(agent))
+			why = "healing";
 		else if (SoldierContact(agent) && !m_mContactCover.Contains(agent))
 			why = "contact, no cover found";
 		else if (m_mContactCover.Contains(agent))
@@ -701,7 +703,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		float dist = -1;
 		vector goal;
-		if (body && WantedGoal(agent, pair, goal))
+		bool hasGoal = body && WantedGoal(agent, pair, goal);
+		if (hasGoal)
 			dist = FlatDistance(body.GetOrigin(), goal);
 
 		float speed = 0;
@@ -783,7 +786,52 @@ class KK_AttackActivity : SCR_AIActivityBase
 			Flag(mover.m_bArrived || pair.m_bArrived),
 			threat
 		);
-		return move + "\n" + bodyLine + "\n" + fight;
+		string stateLine = string.Format(
+			"heal %1  want %2  mesh %3  goalMesh %4  beh %5",
+			Flag(KK_GarrisonHold.HealingNow(agent)),
+			WantedSpeedName(body),
+			Flag(body && OnNavmeshNear(body.GetOrigin())),
+			Flag(hasGoal && OnNavmeshNear(goal)),
+			BehaviorName(agent)
+		);
+		return move + "\n" + bodyLine + "\n" + stateLine + "\n" + fight;
+	}
+
+	protected string WantedSpeedName(IEntity body)
+	{
+		if (!body)
+			return "none";
+
+		AICharacterMovementComponent movement = AICharacterMovementComponent.Cast(
+			body.FindComponent(AICharacterMovementComponent)
+		);
+		if (!movement)
+			return "none";
+
+		EMovementType wanted = movement.GetMovementTypeWanted();
+		if (wanted == EMovementType.IDLE)
+			return "idle";
+		if (wanted == EMovementType.WALK)
+			return "walk";
+		if (wanted == EMovementType.RUN)
+			return "run";
+		if (wanted == EMovementType.SPRINT)
+			return "sprint";
+
+		return "other";
+	}
+
+	protected string BehaviorName(notnull AIAgent agent)
+	{
+		SCR_ChimeraAIAgent chimera = SCR_ChimeraAIAgent.Cast(agent);
+		if (!chimera || !chimera.m_UtilityComponent)
+			return "none";
+
+		SCR_AIBehaviorBase current = chimera.m_UtilityComponent.m_CurrentBehavior;
+		if (!current)
+			return "none";
+
+		return current.ClassName();
 	}
 
 	protected string StanceName(notnull IEntity body)
@@ -1062,6 +1110,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
+		if (KK_GarrisonHold.HealingNow(agent))
+		{
+			mover.m_sFeet = "healing, holding the step";
+			HoldEngageMove(agent, mover, now);
+			return;
+		}
+
 		if (AgentDoor(agent, mover.m_vGoal))
 		{
 			// The door is asked. While he is walking up to it, that is not
@@ -1236,6 +1291,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
+		if (KK_GarrisonHold.HealingNow(agent))
+		{
+			mover.m_sFeet = "issue skipped, healing";
+			return;
+		}
+
 		if (KK_AgentMove.CrossingObstacle(agent))
 		{
 			mover.m_sFeet = "issue skipped, climbing";
@@ -1286,7 +1347,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected void FreeAdvanceFeet(notnull AIAgent agent)
 	{
 		IEntity body = agent.GetControlledEntity();
-		if (!body)
+		if (!body || KK_GarrisonHold.HealingNow(agent))
 			return;
 
 		SetContactStance(agent, ECharacterStance.STAND);
@@ -1459,7 +1520,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			}
 
 			if (!IsTakeCover())
-				ReleaseEngagingPair(pair);
+				ReleaseEngagingPair(pair, now);
 
 			if (FormPair(pair, now))
 				continue;
@@ -1491,7 +1552,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		if (!IsTakeCover())
-			ReleaseEngagingPair(runner);
+			ReleaseEngagingPair(runner, now);
 
 		if (FormPair(runner, now))
 			return;
@@ -1593,7 +1654,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		ReleaseEngagingPair(pair);
+		ReleaseEngagingPair(pair, now);
 		if (FormPair(pair, now))
 			return;
 
@@ -1674,6 +1735,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			}
 
 			MaintainAgent(agent, pair, mover, speed, now);
+			KK_GarrisonHold.SnapAimPose(agent.GetControlledEntity(), vector.Zero);
 		}
 	}
 
@@ -1755,6 +1817,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		foreach (AIAgent agent : pair.m_aAgents)
 		{
 			if (!agent || IsReleased(agent) || KK_GarrisonHold.IsBoundSprint(agent))
+				continue;
+
+			if (KK_GarrisonHold.HealingNow(agent))
 				continue;
 
 			IEntity body = agent.GetControlledEntity();
@@ -3085,9 +3150,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (KK_AgentMove.CrossingObstacle(agent))
 				continue;
 
-			// Stopped by the shot, including inside the slot radius.
+			// Stopped by the shot or self-heal, including inside the slot radius.
 			// That is not an arrival and it does not start the handoff.
-			if (EngagePlantHolds(agent))
+			if (EngagePlantHolds(agent) || KK_GarrisonHold.HealingNow(agent))
 			{
 				engageHold = true;
 				continue;
@@ -3719,11 +3784,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 	}
 
 	// The pair stopped engaging. Drop the cover plant once.
-	protected void ReleaseEngagingPair(notnull KK_AttackPair pair)
+	protected void ReleaseEngagingPair(notnull KK_AttackPair pair, float now)
 	{
 		foreach (AIAgent agent : pair.m_aAgents)
 		{
-			HoldContactCover(agent, 0);
+			HoldContactCover(agent, now);
 			DropPairCover(agent);
 		}
 	}
