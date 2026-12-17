@@ -436,6 +436,27 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// only changes when this activity evaluates.
 	protected void DrawAttackDebug()
 	{
+		// The push, the bound, and the stay all write a move during this
+		// pass. A dry gun has to be the last of those, or he keeps the
+		// step toward the waypoint while the magazine is out.
+		foreach (KK_AttackPair pair : m_aPairs)
+		{
+			if (!pair)
+				continue;
+
+			foreach (AIAgent agent : pair.m_aAgents)
+			{
+				if (!agent)
+					continue;
+
+				IEntity body = agent.GetControlledEntity();
+				if (!body || !KK_GarrisonHold.CannotShoot(body))
+					continue;
+
+				KK_GarrisonHold.SteerAttackReload(body);
+			}
+		}
+
 		if (!m_aThoughts)
 			m_aThoughts = new array<ref KK_AttackThought>();
 		m_aThoughts.Clear();

@@ -6807,10 +6807,10 @@ class KK_GarrisonHold
 			s_EmptyReload.Insert(body);
 	}
 
-	// The magazine change has already started. Walk to the nearest solid
-	// cover, on the side away from the threat, instead of finishing the
-	// reload where he stopped.
-	protected static void SteerAttackReload(IEntity body)
+	// The magazine change has already started. Run to cover farther from
+	// the threat. Finishing the reload in the open, or on the way toward
+	// the gunfire, is what this move replaces.
+	static void SteerAttackReload(IEntity body)
 	{
 		if (!body || !IsAttackSearch(body) || !ReloadCoverEnabled())
 			return;
@@ -6864,14 +6864,19 @@ class KK_GarrisonHold
 		utility.m_Mailbox.RequestBroadcast(message, agent);
 
 		NoteOrderedSpeed(body, EMovementType.RUN);
+		SetPinned(body, false);
+		SetCoverScramble(body, false);
+		SetBoundSprint(body, false);
 		SyncFeet(body);
 
 		s_AttackReloadGoal.Set(body, goal);
 		s_AttackReloadAt.Set(body, now);
 	}
 
-	// A spot just short of a wall, with that wall between him and the
-	// threat. Without a threat, the nearest wall in a short radius.
+	// Cover farther from the threat, with that threat's line of sight
+	// blocked. Samples stay in the rear arc so a wall ahead of him is not
+	// a reload goal. A close hit in one direction is skipped. It does not
+	// cancel the rest of the search. With no threat, the nearest wall.
 	protected static bool AttackReloadCover(IEntity body, out vector goal)
 	{
 		goal = vector.Zero;
@@ -6883,15 +6888,124 @@ class KK_GarrisonHold
 			return false;
 
 		RememberPressure(body);
-		vector threat = body.GetOrigin();
+		vector origin = body.GetOrigin();
 		bool known = s_PressureAt.Contains(body);
+		vector threat = origin;
 		if (known)
 			threat = s_PressureAt.Get(body);
+
+		vector away = origin - threat;
+		away[1] = 0;
+		if (!known || away.Length() < 0.5)
+			return NearestReloadWall(world, body, origin, goal);
+
+		float here = vector.Distance(origin, threat);
+		float bestHidden = -1;
+		float bestOpen = -1;
+		vector openGoal = vector.Zero;
+		bool foundHidden = false;
+		bool foundOpen = false;
+
+		// Rear arc only. ±70 degrees is still moving away from the threat.
+		for (int ring = 0; ring < 3; ring++)
+		{
+			float distance = 5;
+			if (ring == 1)
+				distance = 9;
+			else if (ring == 2)
+				distance = 14;
+
+			for (int step = 0; step < 7; step++)
+			{
+				float turn = -1.22 + (step * 2.44 / 6);
+				vector point = StepAway(origin, threat, distance, turn);
+				if (!ReloadPointOpen(world, body, origin, point))
+					continue;
+
+				float fromThreat = vector.Distance(point, threat);
+				if (fromThreat + 0.75 < here)
+					continue;
+
+				vector eye = threat + Vector(0, 1.6, 0);
+				bool hidden = !SightClear(
+					world,
+					body,
+					eye,
+					point + Vector(0, 1.2, 0)
+				);
+				if (hidden && fromThreat > bestHidden)
+				{
+					bestHidden = fromThreat;
+					goal = point;
+					foundHidden = true;
+					continue;
+				}
+
+				if (hidden || fromThreat <= bestOpen)
+					continue;
+
+				bestOpen = fromThreat;
+				openGoal = point;
+				foundOpen = true;
+			}
+		}
+
+		if (foundHidden)
+			return true;
+
+		// Nothing hides him. Still leave the open ground toward the threat.
+		if (!foundOpen)
+			return false;
+
+		goal = openGoal;
+		return true;
+	}
+
+	// Straight line to the spot is clear enough to step that way. A squadmate
+	// is not a wall. A point past a surface is not a place to stand.
+	protected static bool ReloadPointOpen(
+		BaseWorld world,
+		IEntity body,
+		vector origin,
+		vector point)
+	{
+		if (!world || !body)
+			return false;
 
 		if (!s_ReloadCoverTrace)
 			s_ReloadCoverTrace = new TraceParam();
 
-		vector origin = body.GetOrigin();
+		vector flat = point - origin;
+		flat[1] = 0;
+		float distance = flat.Length();
+		if (distance < 2)
+			return false;
+
+		vector start = origin + Vector(0, 1.2, 0);
+		s_ReloadCoverTrace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
+		s_ReloadCoverTrace.Start = start;
+		s_ReloadCoverTrace.End = point + Vector(0, 1.2, 0);
+		s_ReloadCoverTrace.Exclude = body;
+		s_ReloadCoverTrace.TraceEnt = null;
+
+		float fraction = world.TraceMove(s_ReloadCoverTrace, FilterReloadCover);
+		return fraction >= 0.82;
+	}
+
+	// Nearest solid surface in any direction, stood just short of it.
+	protected static bool NearestReloadWall(
+		BaseWorld world,
+		IEntity body,
+		vector origin,
+		out vector goal)
+	{
+		goal = vector.Zero;
+		if (!world)
+			return false;
+
+		if (!s_ReloadCoverTrace)
+			s_ReloadCoverTrace = new TraceParam();
+
 		float best = -1;
 		bool found = false;
 
@@ -6899,18 +7013,6 @@ class KK_GarrisonHold
 		{
 			float angle = (Math.PI2 * step) / 12;
 			vector dir = Vector(Math.Sin(angle), 0, Math.Cos(angle));
-			if (known)
-			{
-				vector toThreat = threat - origin;
-				toThreat[1] = 0;
-				if (toThreat.Length() > 0.5)
-				{
-					toThreat.Normalize();
-					if (vector.Dot(dir, toThreat) < 0.35)
-						continue;
-				}
-			}
-
 			vector start = origin + Vector(0, 1.2, 0) + (dir * 0.4);
 			s_ReloadCoverTrace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
 			s_ReloadCoverTrace.Start = start;
@@ -6924,12 +7026,7 @@ class KK_GarrisonHold
 
 			float distance = fraction * 16;
 			if (distance < 1.6)
-			{
-				if (known)
-					return false;
-
 				continue;
-			}
 
 			if (best >= 0 && distance >= best)
 				continue;
