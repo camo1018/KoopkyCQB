@@ -4405,6 +4405,7 @@ class KK_GarrisonHold
 	protected static ref set<IEntity> s_GarrisonPost = new set<IEntity>();
 
 	protected static const float CLEAR_HEAL_HOLD_MS = 30000;
+	protected static const float CLEAR_HEAL_START_MS = 2500;
 
 	protected static ref map<IEntity, float> s_NextHealAt = new map<IEntity, float>();
 
@@ -4529,9 +4530,10 @@ class KK_GarrisonHold
 		if (!body)
 			return;
 
-		if (!NeedsMedical(body))
+		if (!NeedsMedical(body) || !FindMedicalItem(body))
 		{
 			s_ClearHealSince.Remove(body);
+			ReleaseHealHold(body);
 			return;
 		}
 
@@ -4559,9 +4561,18 @@ class KK_GarrisonHold
 			now = GetGame().GetWorld().GetWorldTime();
 
 		float started = s_ClearHealSince.Get(body);
-		if (!NeedsMedical(body) || now - started > CLEAR_HEAL_HOLD_MS)
+		float limit = CLEAR_HEAL_START_MS;
+		if (s_HealGestureItem.Contains(body))
+			limit = CLEAR_HEAL_HOLD_MS;
+
+		if (
+			!NeedsMedical(body) ||
+			now - started > limit ||
+			(!s_HealGestureItem.Contains(body) && !FindMedicalItem(body))
+		)
 		{
 			s_ClearHealSince.Remove(body);
+			ReleaseHealHold(body);
 			return false;
 		}
 
@@ -4674,6 +4685,7 @@ class KK_GarrisonHold
 		s_HealEmptyUntil.Remove(body);
 		if (!StartMedicalGesture(body, item))
 		{
+			ReleaseHealHold(body);
 			s_NextHealAt.Set(body, now + 400);
 			return;
 		}
@@ -11067,16 +11079,20 @@ class KK_GarrisonHold
 		CharacterControllerComponent controller,
 		float headingDeg)
 	{
+		float headingRad = HeadingRadians(headingDeg);
 		vector angles = body.GetYawPitchRoll();
-		if (Math.AbsFloat(YawDelta(angles[0], headingDeg)) < SNAP_AIM_WRITE_DEG)
-			return;
-
-		angles[0] = headingDeg;
-		body.SetYawPitchRoll(angles);
+		if (Math.AbsFloat(YawDelta(angles[0], headingDeg)) >= SNAP_AIM_WRITE_DEG)
+		{
+			angles[0] = headingDeg;
+			body.SetYawPitchRoll(angles);
+		}
 
 		CharacterInputContext input = controller.GetInputContext();
 		if (input)
-			input.SetHeadingAngle(HeadingRadians(headingDeg));
+			input.SetHeadingAngle(headingRad);
+
+		if (s_Pinned.Contains(body))
+			controller.SetHeadingAngle(headingRad, true);
 	}
 
 	// The input heading is 0..360. Snap aim only writes that. Forcing the
@@ -11162,7 +11178,7 @@ class KK_GarrisonHold
 
 		string note = string.Format(
 			"%1 pose=%2 look=%3 muzzle=%4",
-			body.GetName(),
+			SoldierLabel(body),
 			pose,
 			look,
 			muzzle
@@ -11548,7 +11564,7 @@ class KK_GarrisonHold
 		string note = string.Format(
 			"%1 %2 barrel=%3 aim=%4 pose=%5",
 			when,
-			shooter.GetName(),
+			SoldierLabel(shooter),
 			YawPitchOf(barrelDir),
 			YawPitchOf(aimDir),
 			YawPitchOf(poseDir)
