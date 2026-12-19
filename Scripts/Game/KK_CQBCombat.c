@@ -35,7 +35,7 @@ modded class SCR_AICombatComponent
 	// alive and in sight, he is the target again on the frame the sprint ends.
 	void KK_HoldSprintEnemy(out BaseTarget outCurrentTarget)
 	{
-		if (KK_GarrisonHold.IsBoundSprint(GetOwner()))
+		if (KK_GarrisonHold.IsBoundSprint(GetOwner()) || KK_GarrisonHold.IsCoverScramble(GetOwner()))
 			return;
 
 		// The remembered man is put back when the sprint ends, while the
@@ -284,11 +284,14 @@ modded class SCR_AICombatComponent
 			outWeaponEvent = false;
 		}
 
-		// A bound sprint is the move. A selected enemy here is what aims
-		// that move, and an aimed move will not sprint. He is remembered
-		// so the stop does not have to recognize him again. A live engage
-		// keeps that enemy. The step must not turn him off the man.
-		if (KK_GarrisonHold.IsBoundSprint(GetOwner()) && !KK_GarrisonHold.EngageOwnsTurn(GetOwner()))
+		// A bound sprint or cover scramble is the move. A selected enemy here
+		// is what aims that move, and an aimed move will not sprint. He is
+		// remembered so the stop does not have to recognize him again. A live
+		// engage keeps that enemy. The step must not turn him off the man.
+		if (
+			(KK_GarrisonHold.IsBoundSprint(GetOwner()) || KK_GarrisonHold.IsCoverScramble(GetOwner())) &&
+			!KK_GarrisonHold.EngageOwnsTurn(GetOwner())
+		)
 		{
 			KK_GarrisonHold.RememberSprintEnemy(GetOwner(), m_SelectedTarget);
 			KK_ClearTarget();
@@ -14204,11 +14207,13 @@ modded class SCR_AIAttackBehavior
 			return 0;
 		}
 
-		// The bound is a sprint to the next spot. The attack aims that
-		// step, and the aimed step walks.
+		// A bound sprint or cover scramble is a sprint to the next spot.
+		// The attack aims that step, and the aimed step walks.
 		if (
 			KK_GarrisonHold.IsBoundSprint(character) ||
-			KK_GarrisonHold.IsBoundSprint(agentEntity)
+			KK_GarrisonHold.IsBoundSprint(agentEntity) ||
+			KK_GarrisonHold.IsCoverScramble(character) ||
+			KK_GarrisonHold.IsCoverScramble(agentEntity)
 		)
 		{
 			m_bUseCombatMove = false;
@@ -15120,10 +15125,16 @@ modded class SCR_AISetWeaponRaised
 			return ENodeResult.SUCCESS;
 		}
 
-		// A bound sprint cannot keep the rifle up, unless engage is on a man.
-		// The raise would cut the run. Sending the lower again restarts it.
+		// A bound sprint or cover scramble cannot keep the rifle up, unless
+		// engage is on a man. The raise would cut the run. Sending the lower
+		// again restarts it.
 		if (
-			(KK_GarrisonHold.IsBoundSprint(body) || KK_GarrisonHold.IsBoundSprint(owner)) &&
+			(
+				KK_GarrisonHold.IsBoundSprint(body) ||
+				KK_GarrisonHold.IsBoundSprint(owner) ||
+				KK_GarrisonHold.IsCoverScramble(body) ||
+				KK_GarrisonHold.IsCoverScramble(owner)
+			) &&
 			!KK_GarrisonHold.EngageOwnsTurn(body) &&
 			!KK_GarrisonHold.EngageOwnsTurn(owner)
 		)
@@ -15502,6 +15513,8 @@ modded class SCR_AIMoveIndividuallyBehavior
 		if (
 			KK_GarrisonHold.IsBoundSprint(m_Utility.m_OwnerEntity) ||
 			KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner()) ||
+			KK_GarrisonHold.IsCoverScramble(m_Utility.m_OwnerEntity) ||
+			KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner()) ||
 			KK_GarrisonHold.IsAdvancing(m_Utility.m_OwnerEntity) ||
 			KK_GarrisonHold.IsAdvancing(m_Utility.GetOwner()) ||
 			(
