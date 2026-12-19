@@ -6363,7 +6363,7 @@ class KK_GarrisonHold
 		aim = vector.Zero;
 
 		IEntity body = CharacterBody(soldier);
-		if (!body)
+		if (!body || !IsAttackSearch(body))
 			return false;
 
 		float range = 9;
@@ -6437,7 +6437,7 @@ class KK_GarrisonHold
 	static void PlantCloseOverride(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
-		if (!body)
+		if (!body || !IsAttackSearch(body))
 			return;
 
 		SetCoverScramble(body, false);
