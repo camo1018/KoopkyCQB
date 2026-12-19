@@ -3995,6 +3995,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!body)
 			return true;
 
+		// A dry gun cannot take the shoot-first plant. That plant cancels
+		// the move and locks his feet, and the reload then finishes in place.
+		if (KK_GarrisonHold.CannotShoot(body))
+		{
+			KK_GarrisonHold.ReleaseEngageFeet(agent);
+			KK_GarrisonHold.SetPinned(body, false);
+			KK_GarrisonHold.PressPerceivedEnemy(agent);
+			return true;
+		}
+
 		// The jog locked the combat steer. Cover and the plant need it.
 		KK_GarrisonHold.LockSprintMove(body, false);
 

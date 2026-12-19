@@ -6831,14 +6831,24 @@ class KK_GarrisonHold
 		if (flat.Length() < 1.5)
 			return;
 
+		// The contact plant cancels the move and locks the feet. A repeat
+		// of the same goal still has to go out, or he stands through the reload.
+		ReleaseEngageFeet(body);
+		SetPinned(body, false);
+
 		float now = WorldTime();
 		bool same =
 			s_AttackReloadGoal.Contains(body) &&
 			vector.Distance(s_AttackReloadGoal.Get(body), goal) < 1;
+		float since = KK_AgentMove.REISSUE_INTERVAL_MS;
+		if (s_AttackReloadAt.Contains(body))
+			since = now - s_AttackReloadAt.Get(body);
+
+		bool stopped = AttackReloadStopped(body);
 		if (
 			same &&
-			s_AttackReloadAt.Contains(body) &&
-			now - s_AttackReloadAt.Get(body) < KK_AgentMove.REISSUE_INTERVAL_MS
+			((!stopped && since < KK_AgentMove.REISSUE_INTERVAL_MS) ||
+			(stopped && since < 450))
 		)
 		{
 			return;
@@ -6859,14 +6869,16 @@ class KK_GarrisonHold
 			false,
 			null
 		);
-		message.m_fPriorityLevel = KK_AgentMove.PRIORITY_LEVEL;
+		// The selected attack outranks a normal step. This run has to beat
+		// that attack the same way a cover sprint does, or the cancel stands.
+		message.m_fPriorityLevel = KK_AgentMove.EnterBuildingPriorityLevel();
 		message.SetReceiver(agent);
 		utility.m_Mailbox.RequestBroadcast(message, agent);
 
 		NoteOrderedSpeed(body, EMovementType.RUN);
-		SetPinned(body, false);
 		SetCoverScramble(body, false);
 		SetBoundSprint(body, false);
+		LockSprintMove(body, false);
 		SyncFeet(body);
 
 		s_AttackReloadGoal.Set(body, goal);
@@ -6954,11 +6966,32 @@ class KK_GarrisonHold
 			return true;
 
 		// Nothing hides him. Still leave the open ground toward the threat.
-		if (!foundOpen)
-			return false;
+		if (foundOpen)
+		{
+			goal = openGoal;
+			return true;
+		}
 
-		goal = openGoal;
-		return true;
+		// Every rear sample hit a wall. A step straight away still gets him
+		// moving. Standing through the reload is the worse result.
+		goal = StepAway(origin, threat, 8, 0);
+		return vector.Distance(origin, goal) >= 2;
+	}
+
+	// True when the reload run is not actually carrying him. A cancel leaves
+	// the goal stored and his feet still.
+	protected static bool AttackReloadStopped(IEntity body)
+	{
+		if (!body)
+			return true;
+
+		Physics physics = body.GetPhysics();
+		if (!physics)
+			return true;
+
+		vector velocity = physics.GetVelocity();
+		velocity[1] = 0;
+		return velocity.Length() <= 0.35;
 	}
 
 	// Straight line to the spot is clear enough to step that way. A squadmate
