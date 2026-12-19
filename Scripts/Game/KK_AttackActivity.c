@@ -119,6 +119,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref set<AIAgent> m_CoverRotating = new set<AIAgent>();
 	protected ref map<AIAgent, float> m_mRegroupAt = new map<AIAgent, float>();
 	protected ref map<AIAgent, float> m_mCoverHold = new map<AIAgent, float>();
+	protected ref map<AIAgent, float> m_mCoverMissAt = new map<AIAgent, float>();
+	protected static const float COVER_MISS_COOLDOWN_MS = 1500;
 	// World time of the landed hit this man already left cover for.
 	protected ref map<AIAgent, float> m_mShotCoverAt = new map<AIAgent, float>();
 	// When that leave last ran. Hits inside the cooldown are swallowed.
@@ -4082,9 +4084,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (FreshLandedShot(agent, body))
 				shotAway = COVER_SHOT_AWAY;
 
-			bool picked = PickFreshCover(agent, body, spot, wall, kind, shotAway);
+			bool missCool = shotAway <= 0 &&
+				m_mCoverMissAt.Contains(agent) &&
+				now - m_mCoverMissAt.Get(agent) < COVER_MISS_COOLDOWN_MS;
+
+			bool picked = !missCool && PickFreshCover(agent, body, spot, wall, kind, shotAway);
 			if (picked)
 			{
+				m_mCoverMissAt.Remove(agent);
 				m_mContactCover.Set(agent, spot);
 				m_mContactWall.Set(agent, wall);
 				m_mContactKind.Set(agent, kind);
@@ -4102,6 +4109,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 						CoverSeekName()
 					);
 				}
+			}
+			else if (!missCool)
+			{
+				m_mCoverMissAt.Set(agent, now);
 			}
 		}
 
@@ -4401,23 +4412,30 @@ class KK_AttackActivity : SCR_AIActivityBase
 		int minKind,
 		float reachOverride,
 		bool towardPoint,
-		float minFromSelf)
+		float minFromSelf,
+		bool singlePassFresh = false)
 	{
 		spot = body.GetOrigin();
 		wallDir = vector.Zero;
 		coverKind = 0;
 		vector threat;
 		bool known = ContactThreat(body, threat);
-		float reach = CoverRadius();
+		float nearReach = CoverRadius();
+		float reach = nearReach;
+		if (singlePassFresh)
+			reach = Math.Max(nearReach * 1.6, 40);
 		if (reachOverride > reach)
 			reach = reachOverride;
 		vector point = vector.Zero;
-		bool steer = towardPoint && m_AttackWaypoint;
-		if (steer)
+		bool hasPoint = m_AttackWaypoint != null;
+		if (hasPoint)
 			point = m_AttackWaypoint.GetOrigin();
+		bool steer = towardPoint && hasPoint;
+		bool towardOnly = singlePassFresh && SeekCoverTowardPoint();
 
 		float best = -1;
 		int bestKind = 0;
+		int bestTier = -1;
 		bool found = false;
 		bool bestIsPost = false;
 		int bestPost = -1;
@@ -4425,6 +4443,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_bCoverPost = false;
 		vector bestDir;
 		vector origin = body.GetOrigin();
+		float here = 0;
+		if (hasPoint)
+			here = FlatDistance(origin, point);
 		vector toThreat = vector.Zero;
 		bool aimed = false;
 		if (known)
@@ -4438,9 +4459,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			}
 		}
 
-		for (int step = 0; step < 12; step++)
+		for (int step = 0; step < 16; step++)
 		{
-			float angle = (Math.PI2 * step) / 12;
+			float angle = (Math.PI2 * step) / 16;
 			vector dir = Vector(Math.Sin(angle), 0, Math.Cos(angle));
 			float toward = 1;
 			if (aimed)
@@ -4449,6 +4470,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			float distance;
 			int kind = ProbeCoverKind(origin, dir, reach, distance);
 			if (kind <= 0)
+				continue;
+
+			if (singlePassFresh && kind < 2 && distance > nearReach)
 				continue;
 
 			// Road and ground only count toward the threat. A fence or
@@ -4480,7 +4504,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 					}
 					else
 					{
-						continue;
+						// No interior post facing the threat; still allow exterior wall/corner cover.
+						kind = 2;
 					}
 				}
 			}
@@ -4511,22 +4536,37 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (kind < minKind)
 				continue;
 
-			if (steer)
+			bool isToward = !hasPoint || FlatDistance(candidate, point) <= here + 2;
+			if ((steer || towardOnly) && !isToward)
+				continue;
+
+			int tier = 0;
+			if (singlePassFresh)
 			{
-				float here = FlatDistance(origin, point);
-				float there = FlatDistance(candidate, point);
-				if (there > here + 2)
-					continue;
+				if (kind >= 2)
+				{
+					if (distance <= nearReach)
+						tier = 4;
+					else
+						tier = 2;
+				}
+				if (isToward)
+					tier++;
 			}
 
-			if (kind < bestKind)
+			if (tier < bestTier)
 				continue;
 
-			if (kind == bestKind && best >= 0 && distance >= best)
+			if (tier == bestTier && kind < bestKind)
 				continue;
 
+			float run = FlatDistance(origin, candidate);
+			if (tier == bestTier && kind == bestKind && best >= 0 && run >= best)
+				continue;
+
+			bestTier = tier;
 			bestKind = kind;
-			best = distance;
+			best = run;
 			bestDir = face;
 			spot = candidate;
 			found = true;
@@ -5017,8 +5057,27 @@ class KK_AttackActivity : SCR_AIActivityBase
 	}
 
 	// The candidate is in the lee. A short ray toward the threat has to
-	// meet the cover, or the spot is still in the open.
+	// meet the cover, and at least one shoulder ray has to meet it at a
+	// similar distance so a wall running parallel to the threat is rejected.
 	protected bool CoverShields(vector spot, vector toThreat)
+	{
+		float center = CoverShieldRay(spot, toThreat);
+		if (center < 0)
+			return false;
+
+		vector side = Vector(-toThreat[2], 0, toThreat[0]);
+		float left = CoverShieldRay(spot - (side * 0.35), toThreat);
+		if (left >= 0 && Math.AbsFloat(left - center) <= 0.45)
+			return true;
+
+		float right = CoverShieldRay(spot + (side * 0.35), toThreat);
+		if (right >= 0 && Math.AbsFloat(right - center) <= 0.45)
+			return true;
+
+		return false;
+	}
+
+	protected float CoverShieldRay(vector spot, vector toThreat)
 	{
 		IEntity hit;
 		// A short step forward, so a start buried in the wall is not a hit.
@@ -5026,13 +5085,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 		vector start = spot + Vector(0, 1.1, 0) + (toThreat * 0.2);
 		float distance = RayCoverSegment(start, toThreat, 3.5, hit);
 		if (distance < 0.15)
-			return false;
+			return -1;
 
 		string material = m_CoverTrace.TraceMaterial;
 		if (CoverNameIsFoliage(hit, material) || CoverNameIsRoad(hit, material))
-			return false;
+			return -1;
 
-		return true;
+		return distance;
 	}
 
 	protected float RayCoverSegment(vector start, vector direction, float reach, out IEntity hitEnt)
@@ -5188,9 +5247,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return candidate;
 	}
 
-	// A new contact looks toward the waypoint first. The cover he just
-	// left is refused, so losing sight does not walk him back into it.
-	// Anything behind him is used only when nothing ahead will take him.
+	// A new contact looks for solid cover first, expanding outward before
+	// ever falling back to road/terrain cover. The cover he just left is
+	// refused, so losing sight does not walk him back into it.
 	protected bool PickFreshCover(
 		AIAgent agent,
 		IEntity body,
@@ -5200,15 +5259,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float minFromSelf)
 	{
 		NoteLeftCover(agent);
-		bool found = PickContactCover(body, spot, wall, kind, 0, 0, true, minFromSelf);
-		if (!found)
-			found = PickContactCover(body, spot, wall, kind, 0, 0, false, minFromSelf);
+		bool found = PickContactCover(body, spot, wall, kind, 0, 0, false, minFromSelf, true);
 		if (!found && minFromSelf > 0)
-		{
-			found = PickContactCover(body, spot, wall, kind, 0, 0, true, 0);
-			if (!found)
-				found = PickContactCover(body, spot, wall, kind, 0, 0, false, 0);
-		}
+			found = PickContactCover(body, spot, wall, kind, 0, 0, false, 0, true);
 		m_bLeftCover = false;
 		return found;
 	}
@@ -6400,6 +6453,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mReturnAt.Clear();
 		m_mCoverAt.Clear();
 		m_mCoverHold.Clear();
+		m_mCoverMissAt.Clear();
 		m_mShotCoverAt.Clear();
 		m_mShotSearchAt.Clear();
 		m_mReturnFireSince.Clear();
