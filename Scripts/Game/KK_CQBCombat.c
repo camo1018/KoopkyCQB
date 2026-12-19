@@ -15183,7 +15183,7 @@ modded class SCR_AILookAction
 	// and leave a restart that already started this look.
 	void KK_Track(vector pos, float priority, float duration)
 	{
-		if (SnapClaimed() || SprintIgnoring() || SprintingToCover() || PathLookBlocks() || EngageLookBlocks())
+		if (SnapClaimed() || SprintIgnoring() || SprintingToCover() || BoundSprinting() || PathLookBlocks() || EngageLookBlocks())
 			return;
 
 		if (pos == vector.Zero)
@@ -15233,7 +15233,7 @@ modded class SCR_AILookAction
 
 		if (
 			!KK_GarrisonHold.IsPathLookWrite() &&
-			(SprintIgnoring() || SprintingToCover() || PathLookBlocks() || EngageLookBlocks())
+			(SprintIgnoring() || SprintingToCover() || BoundSprinting() || PathLookBlocks() || EngageLookBlocks())
 		)
 		{
 			return;
@@ -15420,7 +15420,9 @@ modded class SCR_AILookAction
 		return m_Utility &&
 			(
 				KK_GarrisonHold.SprintBeforeReload(m_Utility.m_OwnerEntity) ||
-				KK_GarrisonHold.SprintBeforeReload(m_Utility.GetOwner())
+				KK_GarrisonHold.SprintBeforeReload(m_Utility.GetOwner()) ||
+				KK_GarrisonHold.IsCoverScramble(m_Utility.m_OwnerEntity) ||
+				KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner())
 			);
 	}
 

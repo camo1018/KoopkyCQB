@@ -1220,16 +1220,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 				FreeAdvanceFeet(agent);
 			if (speed == EMovementType.SPRINT && KK_GarrisonHold.IsBoundSprint(agent))
 			{
-				vector axis;
-				vector right;
-				BuildAxis(axis, right);
 				if (!KK_AgentMove.CrossingObstacle(agent))
-				{
-					SnapSprintLook(
-						agent,
-						mover.m_vGoal + (right * MemberSide(pair, agent))
-					);
-				}
+					ReleaseSprintLook(agent);
 			}
 		}
 	}
@@ -1358,7 +1350,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (speed == EMovementType.RUN || speed == EMovementType.WALK)
 			FreeAdvanceFeet(agent);
 		if (speed == EMovementType.SPRINT)
-			SnapSprintLook(agent, goal);
+			ReleaseSprintLook(agent);
 		mover.m_fLastOrderAt = now;
 	}
 
@@ -1894,9 +1886,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 			IssuePair(pair, speed, now);
 		else
 			SetPairSpeed(pair, speed);
-
-		if (speed == EMovementType.SPRINT)
-			SnapPairSprint(pair);
 	}
 
 	protected void Nudge(
@@ -2517,7 +2506,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			SetCrouch(agent, false);
 			ApplyWeaponForSpeed(agent, speed);
 			if (speed == EMovementType.SPRINT)
-				SnapSprintLook(agent, goal);
+				ReleaseSprintLook(agent);
 		}
 
 		pair.m_fLastOrderAt = now;
@@ -2845,70 +2834,19 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 	}
 
-	// The hold leaves his head on the enemy. That look outranks the lane,
-	// so it has to be replaced, not cancelled, or he finishes the turn
-	// before the sprint.
-	protected void SnapSprintLook(notnull AIAgent agent, vector goal)
+	// Drop any leftover look from a hold so AI navigation controls facing
+	// along the actual navmesh path instead of fighting a straight-line look.
+	protected void ReleaseSprintLook(notnull AIAgent agent)
 	{
-		SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(agent);
-		if (!soldier || !soldier.m_UtilityComponent)
-			return;
-
-		if (!soldier.m_UtilityComponent.m_LookAction)
-			return;
-
 		IEntity body = agent.GetControlledEntity();
 		if (!body)
 			return;
 
-		// Engage already has this man. The step look would turn him off
-		// the contact and the next engage pass would turn him back.
 		if (KK_GarrisonHold.EngageOwnsTurn(body))
 			return;
 
-		vector flat = goal - body.GetOrigin();
-		flat[1] = 0;
-		if (flat.Length() < 0.5)
-			return;
-
-		flat.Normalize();
-		vector look = body.GetOrigin() + Vector(0, 1.6, 0) + (flat * 12);
-		KK_GarrisonHold.SetSprintLook(body, look);
-		soldier.m_UtilityComponent.m_LookAction.KK_Snap(
-			look,
-			SCR_AILookAction.PRIO_COMMANDER,
-			8
-		);
-	}
-
-	protected void SnapPairSprint(notnull KK_AttackPair pair)
-	{
-		vector axis;
-		vector right;
-		BuildAxis(axis, right);
-
-		int slot = 0;
-		foreach (AIAgent agent : pair.m_aAgents)
-		{
-			if (!agent || !agent.GetControlledEntity())
-				continue;
-
-			if (m_mSettledAt.Contains(agent) || IsReleased(agent))
-				continue;
-
-			if (!KK_GarrisonHold.IsBoundSprint(agent))
-				continue;
-
-			if (KK_AgentMove.CrossingObstacle(agent))
-				continue;
-
-			float side = -1.5;
-			if (slot == 1)
-				side = 1.5;
-
-			slot++;
-			SnapSprintLook(agent, pair.m_vGoal + (right * side));
-		}
+		KK_GarrisonHold.ClearSprintLook(body);
+		CancelLook(agent);
 	}
 
 	protected void LookAt(notnull AIAgent agent, vector point, float priority = 4)
@@ -4306,11 +4244,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
 			KK_GarrisonHold.ReleaseCombatAim(agent);
 			ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
-			// A stored enemy look outranks the dash. Drop it, then aim the
-			// sprint at the spot until his travel direction takes over.
+			// Drop any stored enemy/path look so AI navigation controls facing
+			// along the navmesh path to cover.
 			KK_GarrisonHold.ClearPathLook(body);
+			KK_GarrisonHold.ClearSprintLook(body);
 			CancelLook(agent);
-			SnapSprintLook(agent, spot);
 			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
 		}
 
