@@ -4171,12 +4171,21 @@ class KK_GarrisonHold
 		}
 
 		muzzle = weapon.GetCurrentMuzzle();
-		if (!NeedsChamber(muzzle) || s_DidReload.Contains(body))
+		if (!NeedsChamber(muzzle))
+		{
+			s_DidReload.RemoveItem(body);
 			return;
+		}
 
 		float now = WorldTime();
 		if (s_ReloadAt.Contains(body) && now - s_ReloadAt.Get(body) < RELOAD_RETRY_MS)
 			return;
+
+		if (s_DidReload.Contains(body))
+		{
+			s_DidReload.RemoveItem(body);
+			return;
+		}
 
 		s_ReloadAt.Set(body, now);
 		LogFire(body, "chamber");
