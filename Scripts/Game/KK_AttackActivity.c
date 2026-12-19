@@ -43,6 +43,7 @@ class KK_AttackMover
 	float m_fLastOrderAt;
 	float m_fStillSince;
 	vector m_vStillPosition;
+	float m_fBestGoalDist;
 	int m_iNudges;
 	float m_fProgressBoost;
 	// This step is the one on the point. He holds his own lane there.
@@ -55,6 +56,7 @@ class KK_AttackMover
 	void KK_AttackMover()
 	{
 		m_iSide = 1;
+		m_fBestGoalDist = -1;
 	}
 }
 
@@ -855,6 +857,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return current.ClassName();
 	}
 
+	protected bool MovingIndividually(notnull AIAgent agent)
+	{
+		SCR_ChimeraAIAgent chimera = SCR_ChimeraAIAgent.Cast(agent);
+		if (!chimera || !chimera.m_UtilityComponent)
+			return false;
+
+		return SCR_AIMoveIndividuallyBehavior.Cast(
+			chimera.m_UtilityComponent.m_CurrentBehavior
+		) != null;
+	}
+
 	protected string StanceName(notnull IEntity body)
 	{
 		CharacterControllerComponent controller = CharacterControllerComponent.Cast(
@@ -1106,6 +1119,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		mover.m_bHasGoal = true;
 		mover.m_fStillSince = now;
 		mover.m_vStillPosition = from;
+		mover.m_fBestGoalDist = FlatDistance(from, mover.m_vGoal);
 		mover.m_iNudges = 0;
 		SetCrouch(agent, false);
 		IssueAgent(agent, pair, mover, speed, now);
@@ -1154,6 +1168,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		vector origin = body.GetOrigin();
+		float goalDist = FlatDistance(origin, mover.m_vGoal);
+		if (mover.m_fBestGoalDist < 0)
+			mover.m_fBestGoalDist = goalDist;
+
 		// A climb is slow, and a high wall holds him on top. That is not a stall.
 		if (KK_AgentMove.CrossingObstacle(agent))
 		{
@@ -1161,9 +1179,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			mover.m_vStillPosition = origin;
 			mover.m_fStillSince = now;
 		}
-		else if (FlatDistance(origin, mover.m_vStillPosition) > 0.45)
+		else if (goalDist < mover.m_fBestGoalDist - 1.2)
 		{
 			mover.m_sFeet = "moving";
+			mover.m_fBestGoalDist = goalDist;
 			mover.m_vStillPosition = origin;
 			mover.m_fStillSince = now;
 		}
@@ -1192,7 +1211,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		if (now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
+		bool needsReissue = standing || !MovingIndividually(agent);
+		if (needsReissue && now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
 		{
 			mover.m_sFeet = "reissuing the step";
 			IEntity stood = agent.GetControlledEntity();
@@ -1205,6 +1225,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			)
 			{
 				mover.m_vGoal = around;
+				mover.m_fBestGoalDist = FlatDistance(origin, mover.m_vGoal);
 				mover.m_sFeet = "step was in the rocks, moved onto the mesh";
 			}
 
@@ -1277,11 +1298,33 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (Math.Mod(mover.m_iNudges, 2) == 0)
 			side = -4;
 
-		mover.m_vGoal = KeepForward(
-			agent.GetControlledEntity(),
-			mover.m_vGoal + (right * side),
-			axis
-		);
+		IEntity body = agent.GetControlledEntity();
+		vector detour;
+		if (
+			body &&
+			m_Pathfinding &&
+			m_Pathfinding.GetClosestPositionOnNavmesh(
+				body.GetOrigin() - (axis * 3.0) + (right * (side * 1.5)),
+				Vector(3, 3, 3),
+				detour
+			) &&
+			FlatDistance(body.GetOrigin(), detour) > 1.5
+		)
+		{
+			mover.m_vGoal = detour;
+		}
+		else
+		{
+			mover.m_vGoal = KeepForward(
+				body,
+				mover.m_vGoal + (right * side),
+				axis
+			);
+		}
+
+		if (body)
+			mover.m_fBestGoalDist = FlatDistance(body.GetOrigin(), mover.m_vGoal);
+
 		IssueAgent(agent, pair, mover, speed, now);
 	}
 
