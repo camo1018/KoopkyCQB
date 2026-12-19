@@ -4650,25 +4650,6 @@ class KK_GarrisonHold
 		if (!controller)
 			return;
 
-		// The gesture will not start while the rifle is up, a swap is
-		// playing, or he is still in the run. Locking his feet first
-		// left the speed at zero, and the attack step kept the rifle
-		// up, so he never walked and the bandage never started.
-		if (
-			controller.IsWeaponRaised() ||
-			controller.IsWeaponADS() ||
-			controller.IsChangingItem() ||
-			controller.IsReloading() ||
-			controller.IsSprinting() ||
-			controller.IsUsingItem()
-		)
-		{
-			ReleaseHealHold(body);
-			return;
-		}
-
-		HoldForHeal(body);
-
 		IEntity item = FindMedicalItem(body);
 		if (!item)
 		{
@@ -4681,6 +4662,31 @@ class KK_GarrisonHold
 				CloseClearHeal(body);
 			return;
 		}
+
+		// The gesture will not start while the rifle is up, a swap is
+		// playing, or he is still in the run. Drop the rifle and sprint
+		// here so the next tick can start the item without waiting on
+		// another node to lower it.
+		if (
+			controller.IsWeaponRaised() ||
+			controller.IsWeaponADS() ||
+			controller.IsChangingItem() ||
+			controller.IsReloading() ||
+			controller.IsSprinting() ||
+			controller.IsUsingItem()
+		)
+		{
+			if (controller.IsWeaponADS())
+				controller.SetWeaponADS(false);
+			if (controller.IsSprinting())
+				SetBoundSprint(body, false);
+			if (controller.IsWeaponRaised())
+				LeaveWeaponForHeal(body);
+			ReleaseHealHold(body);
+			return;
+		}
+
+		HoldForHeal(body);
 
 		s_HealEmptyUntil.Remove(body);
 		if (!StartMedicalGesture(body, item))
