@@ -6322,6 +6322,9 @@ class KK_GarrisonHold
 		if (!body || !AttackEngageEnabled() || !IsAttackSearch(body))
 			return false;
 
+		if (IsCoverScramble(body))
+			return false;
+
 		return IsEngageStopped(body) || s_PerceivedFire.Contains(body);
 	}
 
@@ -7191,6 +7194,9 @@ class KK_GarrisonHold
 			return false;
 
 		if (!HasGunAmmo(body))
+			return false;
+
+		if (IsCoverScramble(body))
 			return false;
 
 		// A bound sprint keeps the head only while engage has no man.
@@ -10761,6 +10767,7 @@ class KK_GarrisonHold
 			!IsLiving(body) ||
 			!HasGunAmmo(body) ||
 			IsBoundSprint(body) ||
+			IsCoverScramble(body) ||
 			SprintBeforeReload(body) ||
 			vector.Distance(body.GetOrigin(), point) > OrderContactRange()
 		)

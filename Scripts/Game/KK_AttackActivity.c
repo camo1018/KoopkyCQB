@@ -4277,6 +4277,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (nearCover)
 		{
 			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.LockSprintMove(body, false);
 			KK_GarrisonHold.ReleaseEngageFeet(agent);
 			KK_GarrisonHold.SetPinned(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, true);
@@ -4287,6 +4288,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		else
 		{
 			KK_GarrisonHold.SetCoverScramble(body, true);
+			KK_GarrisonHold.LockSprintMove(body, true);
 			KK_GarrisonHold.ReleaseEngageFeet(agent);
 			KK_GarrisonHold.SetPinned(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, true);
