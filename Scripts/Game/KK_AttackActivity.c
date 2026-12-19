@@ -4266,21 +4266,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 			bool waiting = KK_DoorAssist.Handle(agent, spot, door);
 			m_mDoors.Set(agent, door);
 			if (waiting)
-			{
-				m_mContactOrder.Set(agent, now);
 				return true;
-			}
 		}
-		KK_AgentMove.Issue(
-			this,
-			m_Group,
-			agent,
-			spot,
-			m_mSoloHandlers,
-			KK_AgentMove.EnterBuildingPriorityLevel(),
-			EMovementType.SPRINT
-		);
-		m_mContactOrder.Set(agent, now);
+		if (
+			KK_AgentMove.Issue(
+				this,
+				m_Group,
+				agent,
+				spot,
+				m_mSoloHandlers,
+				KK_AgentMove.EnterBuildingPriorityLevel(),
+				EMovementType.SPRINT
+			)
+		)
+			m_mContactOrder.Set(agent, now);
 		return true;
 	}
 
@@ -4290,6 +4289,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected bool ShotBeforeCover(AIAgent agent, IEntity body, float now)
 	{
 		if (!agent || !body)
+			return false;
+
+		if (!SeesCurrentTarget(agent))
 			return false;
 
 		vector threat;

@@ -82,7 +82,7 @@ class KK_AgentMove
 	// CRX observe turns the head and would otherwise finish nodes through a doorway.
 	static const float SIGHT_VISIT_RANGE = 8.0;
 
-	static void Issue(
+	static bool Issue(
 		notnull SCR_AIActivityBase activity,
 		SCR_AIGroup group,
 		notnull AIAgent agent,
@@ -93,7 +93,7 @@ class KK_AgentMove
 	{
 		ClaimSoloHandler(group, agent, soloHandlers);
 		if (KK_GarrisonHold.HealingNow(agent))
-			return;
+			return false;
 
 		// A spotted enemy inside the close range owns his feet. No step,
 		// bound, or cover sprint is allowed to start.
@@ -103,11 +103,11 @@ class KK_AgentMove
 		{
 			Halt(agent);
 			KK_GarrisonHold.PlantCloseOverride(agent);
-			return;
+			return false;
 		}
 
 		if (CrossingObstacle(agent))
-			return;
+			return false;
 
 		position = PastObstacle(group, agent.GetControlledEntity(), position);
 
@@ -131,11 +131,11 @@ class KK_AgentMove
 				message,
 				agent
 			);
-			return;
+			return true;
 		}
 
 		if (!group)
-			return;
+			return false;
 
 		SCR_AIGroupUtilityComponent utility =
 			SCR_AIGroupUtilityComponent.Cast(
@@ -143,9 +143,10 @@ class KK_AgentMove
 			);
 
 		if (!utility)
-			return;
+			return false;
 
 		utility.m_Mailbox.RequestBroadcast(message, agent);
+		return true;
 	}
 
 	// An authored hop that missed the mesh is stored in the air. A move
