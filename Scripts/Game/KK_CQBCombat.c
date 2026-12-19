@@ -12251,7 +12251,7 @@ class KK_GarrisonHold
 		s_BarrelCoolUntil.Set(body, now + cool);
 
 		if (SCR_BaseGameMode.KK_LogEnabled())
-			Print("KK: No hit, leaving the spot");
+			PrintFormat("KK: No hit, leaving the spot %1 %2", SoldierLabel(body), FireDiag(body));
 	}
 
 	protected static void ForgetBarrelBlock(IEntity body)
