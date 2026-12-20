@@ -4536,6 +4536,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (kind < minKind)
 				continue;
 
+			bool onRoad = SpotIsOnRoad(candidate);
+			if (kind < 2 && onRoad)
+				continue;
+
 			bool isToward = !hasPoint || FlatDistance(candidate, point) <= here + 2;
 			if ((steer || towardOnly) && !isToward)
 				continue;
@@ -4550,8 +4554,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 					else
 						tier = 2;
 				}
+				if (onRoad)
+					tier -= 2;
 				if (isToward)
 					tier++;
+			}
+			else if (!onRoad)
+			{
+				tier = 1;
 			}
 
 			if (tier < bestTier)
@@ -4774,7 +4784,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return 2;
 		}
 
-		if (road || !lowEnt)
+		if (road)
+			return 0;
+
+		if (!lowEnt)
 			return 1;
 
 		return 2;
@@ -5179,6 +5192,32 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return false;
 	}
 
+	protected bool SpotIsOnRoad(vector spot)
+	{
+		BaseWorld world;
+		if (GetGame())
+			world = GetGame().GetWorld();
+
+		if (!world)
+			return false;
+
+		if (!m_CoverTrace)
+			m_CoverTrace = new TraceParam();
+
+		m_CoverTrace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
+		m_CoverTrace.Start = spot + Vector(0, 0.8, 0);
+		m_CoverTrace.End = spot - Vector(0, 1.2, 0);
+		m_CoverTrace.Exclude = null;
+		m_CoverTrace.TraceEnt = null;
+		m_CoverTrace.TraceMaterial = "";
+
+		float fraction = world.TraceMove(m_CoverTrace, FilterCover);
+		if (fraction >= 0.99)
+			return false;
+
+		return CoverNameIsRoad(m_CoverTrace.TraceEnt, m_CoverTrace.TraceMaterial);
+	}
+
 	protected bool CoverTextIsRoad(string name)
 	{
 		if (name.IsEmpty())
@@ -5188,6 +5227,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		lower.ToLower();
 		return lower.Contains("road") ||
 			lower.Contains("asphalt") ||
+			lower.Contains("tarmac") ||
+			lower.Contains("cobble") ||
+			lower.Contains("street") ||
+			lower.Contains("highway") ||
 			lower.Contains("sidewalk") ||
 			lower.Contains("pavement") ||
 			lower.Contains("curb") ||
@@ -5247,8 +5290,117 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return candidate;
 	}
 
+	// When a soldier is on a road and no solid cover was found, get him off
+	// the road onto nearby off-road navmesh (preferring lateral/ditch spots).
+	protected bool PickOffRoadSpot(
+		IEntity body,
+		out vector spot,
+		out vector wallDir,
+		out int coverKind,
+		float minFromSelf)
+	{
+		spot = body.GetOrigin();
+		wallDir = vector.Zero;
+		coverKind = 0;
+		if (!m_Pathfinding)
+			return false;
+
+		vector origin = body.GetOrigin();
+		if (!SpotIsOnRoad(origin))
+			return false;
+
+		vector threat;
+		bool known = ContactThreat(body, threat);
+		vector toThreat = vector.Zero;
+		bool aimed = false;
+		if (known)
+		{
+			toThreat = threat - origin;
+			toThreat[1] = 0;
+			if (toThreat.Length() > 0.5)
+			{
+				toThreat.Normalize();
+				aimed = true;
+			}
+		}
+
+		float maxReach = Math.Max(CoverRadius(), 22);
+		float steps[5] = { 4, 7, 11, 16, 22 };
+		bool found = false;
+		float bestScore = 999999;
+		vector bestDir = vector.Zero;
+
+		for (int i = 0; i < 16; i++)
+		{
+			float angle = (Math.PI2 * i) / 16;
+			vector dir = Vector(Math.Sin(angle), 0, Math.Cos(angle));
+			float toward = 0;
+			if (aimed)
+				toward = vector.Dot(dir, toThreat);
+
+			for (int s = 0; s < 5; s++)
+			{
+				float dist = steps[s];
+				if (dist > maxReach)
+					break;
+
+				vector raw = origin + (dir * dist);
+				raw[1] = origin[1];
+				vector candidate;
+				if (!m_Pathfinding.GetClosestPositionOnNavmesh(raw, Vector(2, 2, 2), candidate))
+					continue;
+
+				if (SpotIsOnRoad(candidate))
+					continue;
+
+				// Step a little further off the verge if navmesh allows.
+				vector deeperRaw = candidate + (dir * 2.5);
+				deeperRaw[1] = candidate[1];
+				vector deeper;
+				if (m_Pathfinding.GetClosestPositionOnNavmesh(deeperRaw, Vector(2, 2, 2), deeper) && !SpotIsOnRoad(deeper))
+					candidate = deeper;
+
+				if (SkipsCover(candidate))
+					continue;
+
+				float run = FlatDistance(origin, candidate);
+				if (minFromSelf > 0 && run < minFromSelf)
+					continue;
+
+				if (CoverCrowded(body, candidate))
+					continue;
+
+				// Prefer short sprints, lateral movement off the road, and lower ground (ditches).
+				float score = run;
+				if (aimed && toward > 0.6)
+					score += 6;
+				if (candidate[1] < origin[1] - 0.35)
+					score -= 3;
+
+				if (!found || score < bestScore)
+				{
+					found = true;
+					bestScore = score;
+					spot = candidate;
+					bestDir = dir;
+				}
+				break;
+			}
+		}
+
+		if (!found)
+			return false;
+
+		if (aimed)
+			wallDir = toThreat;
+		else
+			wallDir = bestDir;
+		coverKind = 1;
+		return true;
+	}
+
 	// A new contact looks for solid cover first, expanding outward before
-	// ever falling back to road/terrain cover. The cover he just left is
+	// ever falling back to off-road terrain cover. The cover he just left is
 	// refused, so losing sight does not walk him back into it.
 	protected bool PickFreshCover(
 		AIAgent agent,
@@ -5262,6 +5414,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		bool found = PickContactCover(body, spot, wall, kind, 0, 0, false, minFromSelf, true);
 		if (!found && minFromSelf > 0)
 			found = PickContactCover(body, spot, wall, kind, 0, 0, false, 0, true);
+		if (!found)
+			found = PickOffRoadSpot(body, spot, wall, kind, minFromSelf);
+		if (!found && minFromSelf > 0)
+			found = PickOffRoadSpot(body, spot, wall, kind, 0);
 		m_bLeftCover = false;
 		return found;
 	}
