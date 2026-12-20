@@ -8901,8 +8901,8 @@ class KK_GarrisonHold
 		if (!engaging && !IsAdvancing(body))
 			return false;
 
-		// A bound sprint lowers the rifle so he can run. Walk and jog stay up.
-		if (IsBoundSprint(body))
+		// A bound sprint or cover scramble lowers the rifle so he can run. Walk and jog stay up.
+		if (IsBoundSprint(body) || IsCoverScramble(body))
 			return false;
 
 		if (IsIgnoringTargets(body))
@@ -10915,6 +10915,7 @@ class KK_GarrisonHold
 				!roomCombat ||
 				!SnapStillOwned(body, controller) ||
 				IsBoundSprint(body) ||
+				IsCoverScramble(body) ||
 				SprintBeforeReload(body)
 			)
 			{
@@ -11750,6 +11751,9 @@ class KK_GarrisonHold
 			!OwnsShot(body) ||
 			!IsLiving(body) ||
 			!HasGunAmmo(body) ||
+			IsBoundSprint(body) ||
+			IsCoverScramble(body) ||
+			SprintBeforeReload(body) ||
 			!s_SnapAim.Contains(body)
 		)
 		{
@@ -15433,6 +15437,14 @@ modded class SCR_AILookAction
 			outCancelLook,
 			outRestartLook
 		);
+
+		if (SprintingToCover())
+		{
+			outCanLook = false;
+			outCancelLook = true;
+			outRestartLook = false;
+			return;
+		}
 
 		if (LookOwnerDown() || !SnapClaimed() || !m_Utility)
 			return;
