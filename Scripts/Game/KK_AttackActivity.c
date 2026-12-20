@@ -5223,7 +5223,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_CoverTrace.End = spot - Vector(0, 1.2, 0);
 		m_CoverTrace.Exclude = null;
 		m_CoverTrace.TraceEnt = null;
-		m_CoverTrace.TraceMaterial = "";
 
 		float fraction = world.TraceMove(m_CoverTrace, FilterCover);
 		if (fraction >= 0.99)
