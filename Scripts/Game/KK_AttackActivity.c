@@ -493,13 +493,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 					thought.m_iColor = 0xFF40FF80;
 
 				vector goal;
-				thought.m_bCover = m_mContactCover.Contains(agent);
+				vector reloadGoal;
+				bool reloadCover = KK_GarrisonHold.AttackReloadGoal(agent.GetControlledEntity(), reloadGoal);
+				thought.m_bCover = reloadCover || m_mContactCover.Contains(agent);
 				thought.m_bHasGoal = WantedGoal(agent, pair, goal);
 				thought.m_vGoal = goal;
 				if (thought.m_bHasGoal)
 				{
 					string kind = "step";
-					if (thought.m_bCover)
+					if (reloadCover)
+						kind = "reload cover";
+					else if (thought.m_bCover)
 						kind = "cover";
 					thought.m_sText = string.Format("%1\n%2", kind, thought.m_sText);
 				}
@@ -620,6 +624,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected bool WantedGoal(notnull AIAgent agent, notnull KK_AttackPair pair, out vector goal)
 	{
 		goal = vector.Zero;
+		IEntity body = agent.GetControlledEntity();
+		if (body && KK_GarrisonHold.AttackReloadGoal(body, goal))
+			return true;
+
 		if (m_mContactCover.Contains(agent))
 		{
 			goal = m_mContactCover.Get(agent);
@@ -670,12 +678,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 		KK_AttackMover mover = MoverFor(agent);
 		string why = "closing on the step";
 
+		IEntity body = agent.GetControlledEntity();
+		vector reloadGoal;
 		if (IsReleased(agent))
 			why = "on the point, fighting";
 		else if (ServingTreatment(agent))
 			why = "treatment";
 		else if (KK_GarrisonHold.HealingNow(agent))
 			why = "healing";
+		else if (body && KK_GarrisonHold.AttackReloadGoal(body, reloadGoal))
+			why = "reloading, running to cover";
 		else if (SoldierContact(agent) && !m_mContactCover.Contains(agent))
 			why = "contact, no cover found";
 		else if (m_mContactCover.Contains(agent))

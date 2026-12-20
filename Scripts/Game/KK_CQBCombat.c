@@ -6918,6 +6918,17 @@ class KK_GarrisonHold
 		s_AttackReloadAt.Set(body, now);
 	}
 
+	static bool AttackReloadGoal(IEntity soldier, out vector goal)
+	{
+		goal = vector.Zero;
+		IEntity body = CharacterBody(soldier);
+		if (!body || !CannotShoot(body) || !s_AttackReloadGoal.Contains(body))
+			return false;
+
+		goal = s_AttackReloadGoal.Get(body);
+		return true;
+	}
+
 	// Cover farther from the threat, with that threat's line of sight
 	// blocked. Samples stay in the rear arc so a wall ahead of him is not
 	// a reload goal. A close hit in one direction is skipped. It does not
