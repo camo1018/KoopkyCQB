@@ -4287,6 +4287,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.SetBoundSprint(body, false);
 			KK_GarrisonHold.LockSprintMove(body, false);
 			CancelAgent(agent);
+			m_mContactOrder.Remove(agent);
 			KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
 			KK_GarrisonHold.PlantForContact(body);
 			ApplyWeaponForSpeed(agent, EMovementType.IDLE);
