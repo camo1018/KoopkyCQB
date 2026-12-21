@@ -6857,7 +6857,11 @@ class KK_GarrisonHold
 
 		vector goal;
 		if (!AttackReloadCover(body, goal))
+		{
+			s_AttackReloadGoal.Remove(body);
+			s_AttackReloadAt.Remove(body);
 			return;
+		}
 
 		vector flat = goal - body.GetOrigin();
 		flat[1] = 0;
@@ -6955,6 +6959,10 @@ class KK_GarrisonHold
 		if (!known || away.Length() < 0.5)
 			return NearestReloadWall(world, body, origin, goal);
 
+		vector eye = threat + Vector(0, 1.6, 0);
+		if (!SightClear(world, body, eye, origin + Vector(0, 1.2, 0)))
+			return false;
+
 		float here = vector.Distance(origin, threat);
 		float bestHidden = -1;
 		float bestOpen = -1;
@@ -6982,7 +6990,6 @@ class KK_GarrisonHold
 				if (fromThreat + 0.75 < here)
 					continue;
 
-				vector eye = threat + Vector(0, 1.6, 0);
 				bool hidden = !SightClear(
 					world,
 					body,

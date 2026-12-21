@@ -4128,10 +4128,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 			}
 		}
 
-		bool held = m_mContactOrder.Contains(agent) && m_mContactOrder.Get(agent) < 0;
 		float gap = 999;
 		if (have)
 			gap = FlatDistance(body.GetOrigin(), spot);
+		bool held = have &&
+			gap <= CoverStick() &&
+			m_mContactOrder.Contains(agent) &&
+			m_mContactOrder.Get(agent) < 0;
 		bool stoppedAtCover = have &&
 			!held &&
 			gap <= CoverStick() &&
