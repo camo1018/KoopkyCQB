@@ -4323,7 +4323,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 			// not only when the order is reissued.
 			KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
 			KK_GarrisonHold.ReleaseCombatAim(agent);
-			ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
+			if (MoveBehaviorActive(agent))
+				ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
+			else
+			{
+				KK_GarrisonHold.SetBoundSprint(agent, true);
+				KK_GarrisonHold.SetAdvancing(agent, false);
+			}
 			// Point the initial sprint facing toward the cover spot until
 			// velocity takes over, and drop any stored enemy/path look so AI
 			// navigation controls facing along the navmesh path to cover.
@@ -4362,6 +4368,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 		)
 			m_mContactOrder.Set(agent, now);
 		return true;
+	}
+
+	protected bool MoveBehaviorActive(AIAgent agent)
+	{
+		SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(agent);
+		if (!soldier || !soldier.m_UtilityComponent)
+			return false;
+
+		return SCR_AIMoveIndividuallyBehavior.Cast(
+			soldier.m_UtilityComponent.GetCurrentAction()
+		) != null;
 	}
 
 	// True while he should shoot before he moves. One man in the pair
