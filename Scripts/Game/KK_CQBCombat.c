@@ -14351,17 +14351,13 @@ modded class SCR_AIAttackBehavior
 			return 0;
 		}
 
-		// Attack-selected outranks the advance step for as long as the man
-		// stays selected. That is the whole contact, not the plant. Between
-		// plants the step is the move. The plant is the only window where
-		// this behavior takes him.
+		// Attack-engage owns aim and fire for the whole contact, including
+		// while planted. Letting base attack run during the plant fights
+		// HoldEngageShot over AimingComponent every tick.
 		bool engageDriving =
 			KK_GarrisonHold.AttackEngageOwnsLook(character) ||
 			KK_GarrisonHold.AttackEngageOwnsLook(agentEntity);
-		bool planted =
-			KK_GarrisonHold.IsEngageStopped(character) ||
-			KK_GarrisonHold.IsEngageStopped(agentEntity);
-		if (engageDriving && !planted)
+		if (engageDriving)
 		{
 			m_bUseCombatMove = false;
 			return 0;
