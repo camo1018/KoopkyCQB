@@ -475,6 +475,7 @@ modded class SCR_AICombatComponent
 			if (KK_GarrisonHold.GetEngageAim(GetOwner(), engageAim))
 				m_SelectedTargetDestinationPos = engageAim;
 
+			KK_GarrisonHold.SyncCurrentEngageTarget(GetOwner());
 			return;
 		}
 
@@ -5864,6 +5865,21 @@ class KK_GarrisonHold
 			return true;
 
 		return muzzle.GetMuzzleType() == EMuzzleType.MT_RPGMuzzle;
+	}
+
+	static void SyncCurrentEngageTarget(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || !s_EngageAim.Contains(body))
+			return;
+
+		IEntity enemy = s_EngageAim.Get(body);
+		if (!IsFightable(enemy))
+			return;
+
+		vector point = vector.Zero;
+		GetEngageAim(body, point);
+		SyncEngageTarget(body, enemy, point);
 	}
 
 	protected static void SyncEngageTarget(IEntity body, IEntity enemy, vector point)
