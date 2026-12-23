@@ -190,6 +190,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// Close enough to the cover spot to plant. Looser than this and he
 	// stops short of the wall and stands in the open.
 	protected static const float COVER_REACH = 1.25;
+	protected static const float COVER_SNAP_REACH = 0.45;
+	protected static const float COVER_SNAP_STOP = 0.2;
+	protected static const float COVER_SNAP_SETTLE_MS = 1200;
 	// Once he has planted, a crouch or a bump inside this does not send him again.
 	// Also where he drops out of sprint to raise his rifle as he arrives.
 	protected float CoverStick()
@@ -4133,6 +4136,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				if (agent.GetControlledEntity())
 				{
 					KK_GarrisonHold.SetCoverScramble(agent.GetControlledEntity(), false);
+					KK_GarrisonHold.SetCoverSnap(agent.GetControlledEntity(), false);
 					KK_GarrisonHold.ReleaseEngageFeet(agent);
 				}
 				KK_GarrisonHold.LeanToward(agent, vector.Zero);
@@ -4247,9 +4251,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			gap <= CoverStick() &&
 			m_mContactOrder.Contains(agent) &&
 			m_mContactOrder.Get(agent) >= 0 &&
-			now - m_mContactOrder.Get(agent) >= 400 &&
-			FlatSpeed(agent) <= MEMBER_STOP;
-		bool planted = !have || gap <= COVER_REACH || held || stoppedAtCover;
+			now - m_mContactOrder.Get(agent) >= COVER_SNAP_SETTLE_MS &&
+			(FlatSpeed(agent) <= COVER_SNAP_STOP || KK_GarrisonHold.CoverSnapDone(body));
+		bool planted = !have || gap <= COVER_SNAP_REACH || held || stoppedAtCover;
 		// In the open, cover outranks the attack unless he still owes a
 		// short burst or the enemy is on top of him. A rotate already
 		// chosen is not that choice again. At the spot, the attack can
@@ -4357,6 +4361,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.SetCoverScramble(body, false);
 			KK_GarrisonHold.SetCoverShift(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, false);
+			KK_GarrisonHold.SetCoverSnap(body, false);
 			KK_GarrisonHold.SetPinned(body, true);
 			m_CoverRotating.RemoveItem(agent);
 			// The open-ground burst must not stay locked for the whole fight.
@@ -4397,6 +4402,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.SetCoverScramble(body, false);
 			KK_GarrisonHold.SetCoverShift(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, false);
+			KK_GarrisonHold.SetCoverSnap(body, false);
 			KK_GarrisonHold.SetBoundSprint(body, false);
 			KK_GarrisonHold.LockSprintMove(body, false);
 			CancelAgent(agent);
@@ -4409,11 +4415,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return true;
 		}
 
-		// Close to the cover spot, drop out of the sprint so the rifle is
-		// already coming up as he decelerates into cover.
+		// Close to the cover spot, drop out of the sprint and hand the final
+		// step to a tactical combat move so he settles onto the exact spot.
 		bool nearCover = have && gap <= CoverStick();
+		EMovementType coverMoveSpeed = EMovementType.SPRINT;
 		if (nearCover)
 		{
+			if (gap > 1.8)
+				coverMoveSpeed = EMovementType.RUN;
+			else
+				coverMoveSpeed = EMovementType.WALK;
+
 			KK_GarrisonHold.SetCoverScramble(body, false);
 			KK_GarrisonHold.SetCoverShift(body, false);
 			KK_GarrisonHold.ClearSprintLook(body);
@@ -4421,13 +4433,15 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.ReleaseEngageFeet(agent);
 			KK_GarrisonHold.SetPinned(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, true);
-			SetContactStance(agent, ECharacterStance.STAND);
-			ApplyWeaponForSpeed(agent, EMovementType.RUN);
-			KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
+			SetContactStance(agent, ECharacterStance.CROUCH);
+			ApplyWeaponForSpeed(agent, coverMoveSpeed);
+			KK_AgentMove.SetWantedSpeed(agent, coverMoveSpeed);
+			KK_GarrisonHold.SnapToCover(body, spot, CoverInterest(body), gap);
 		}
 		else
 		{
 			KK_GarrisonHold.SetCoverShift(body, false);
+			KK_GarrisonHold.SetCoverSnap(body, false);
 			KK_GarrisonHold.SetCoverScramble(body, true);
 			KK_GarrisonHold.LockSprintMove(body, true);
 			KK_GarrisonHold.ReleaseEngageFeet(agent);
@@ -4472,7 +4486,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				spot,
 				m_mSoloHandlers,
 				KK_AgentMove.EnterBuildingPriorityLevel(),
-				EMovementType.SPRINT
+				coverMoveSpeed
 			)
 		)
 			m_mContactOrder.Set(agent, now);
@@ -6351,6 +6365,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		IEntity body = agent.GetControlledEntity();
 		KK_GarrisonHold.SetCoverApproach(body, false);
+		KK_GarrisonHold.SetCoverSnap(body, false);
 		KK_GarrisonHold.SetPinned(body, false);
 	}
 

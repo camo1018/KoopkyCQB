@@ -826,6 +826,8 @@ class KK_GarrisonHold
 	protected static ref set<IEntity> s_Pinned = new set<IEntity>();
 	// Walking to the cover hold. Not pinned, so he can still move.
 	protected static ref set<IEntity> s_CoverApproach = new set<IEntity>();
+	// Final tactical step onto the exact cover spot via combat move.
+	protected static ref set<IEntity> s_CoverSnap = new set<IEntity>();
 	// Unlocked while unconscious. The speed override does not stick until he is up.
 	protected static ref array<IEntity> s_SpeedRelease = {};
 	protected static bool s_bSpeedReleaseTicking;
@@ -1322,6 +1324,24 @@ class KK_GarrisonHold
 	{
 		IEntity body = CharacterBody(soldier);
 		return body && s_CoverApproach.Contains(body);
+	}
+
+	static void SetCoverSnap(IEntity soldier, bool snapping)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		if (snapping)
+			s_CoverSnap.Insert(body);
+		else
+			s_CoverSnap.RemoveItem(body);
+	}
+
+	static bool IsCoverSnap(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		return body && s_CoverSnap.Contains(body);
 	}
 
 	// Unconscious, still alive. Dead is handled by the caller that drops the hold.
@@ -14380,6 +14400,79 @@ class KK_GarrisonHold
 		state.ApplyNewRequest(request);
 	}
 
+	// Final tactical step onto the exact cover spot using combat move.
+	// Keeps rifle up and avoids the coarse stopping radius of MoveIndividually.
+	static bool SnapToCover(IEntity soldier, vector spot, vector aimPos, float gap)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		SCR_AIUtilityComponent utility = UtilityOf(body);
+		if (!utility || !utility.m_CombatMoveState)
+			return false;
+
+		SCR_AICombatMoveState state = utility.m_CombatMoveState;
+		SCR_AICombatMoveRequest_Move current =
+			SCR_AICombatMoveRequest_Move.Cast(state.GetRequest());
+
+		if (
+			current &&
+			current.m_eState == SCR_EAICombatMoveRequestState.EXECUTING &&
+			current.m_eDirection == SCR_EAICombatMoveDirection.CUSTOM_POS &&
+			!current.m_bTryFindCover &&
+			vector.Distance(current.m_vMovePos, spot) < 0.25
+		)
+		{
+			SetCoverSnap(body, true);
+			return true;
+		}
+
+		SCR_AICombatMoveRequest_Move request =
+			new SCR_AICombatMoveRequest_Move();
+
+		request.m_eReason = SCR_EAICombatMoveReason.STANDARD;
+		request.m_eUnitType = SCR_EAICombatMoveUnitType.CHARACTER;
+		request.m_vMovePos = spot;
+		request.m_vTargetPos = aimPos;
+		request.m_eDirection = SCR_EAICombatMoveDirection.CUSTOM_POS;
+		request.m_bTryFindCover = false;
+		request.m_bFailIfNoCover = false;
+		request.m_eStanceMoving = ECharacterStance.CROUCH;
+		request.m_eStanceEnd = ECharacterStance.CROUCH;
+		if (gap > 1.8)
+			request.m_eMovementType = EMovementType.RUN;
+		else
+			request.m_eMovementType = EMovementType.WALK;
+		bool hasAim = aimPos != vector.Zero;
+		request.m_bAimAtTarget = hasAim;
+		request.m_bAimAtTargetEnd = hasAim;
+		request.m_fMoveDuration_s = 2.0;
+		request.m_vAvoidStraightPathDir = vector.Zero;
+
+		SetCoverSnap(body, true);
+		state.ApplyNewRequest(request);
+		return true;
+	}
+
+	static bool CoverSnapDone(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || !s_CoverSnap.Contains(body))
+			return false;
+
+		SCR_AIUtilityComponent utility = UtilityOf(body);
+		if (!utility || !utility.m_CombatMoveState)
+			return false;
+
+		SCR_AICombatMoveRequest_Move current =
+			SCR_AICombatMoveRequest_Move.Cast(utility.m_CombatMoveState.GetRequest());
+		if (!current)
+			return true;
+
+		return current.m_eState != SCR_EAICombatMoveRequestState.EXECUTING;
+	}
+
 	// Attack movement ignores the post order. Zero walk speed leaves aiming alone.
 	// A release while he is down does not stick, so it is applied again once he is up.
 	protected static void ApplyFootLock(IEntity soldier, bool locked)
@@ -14626,6 +14719,9 @@ modded class SCR_AIAttackBehavior
 		bool steering =
 			KK_GarrisonHold.GetApproachGoal(character, approachGoal) ||
 			KK_GarrisonHold.GetApproachGoal(agentEntity, approachGoal);
+		bool coverSnap =
+			KK_GarrisonHold.IsCoverSnap(character) ||
+			KK_GarrisonHold.IsCoverSnap(agentEntity);
 
 		if (clearingInside || pinned || engageStop || doorFiring || distantFight)
 		{
@@ -14635,7 +14731,7 @@ modded class SCR_AIAttackBehavior
 			if (KK_GarrisonHold.IsPinned(agentEntity))
 				KK_GarrisonHold.SetPinned(agentEntity, true);
 		}
-		else if (steering)
+		else if (steering || coverSnap)
 		{
 			m_bUseCombatMove = true;
 		}
@@ -14720,6 +14816,9 @@ modded class SCR_AICombatMoveLogicBase
 			KK_GarrisonHold.HoldForHeal(healer);
 			return ENodeResult.RUNNING;
 		}
+
+		if (KK_GarrisonHold.IsCoverSnap(body) || KK_GarrisonHold.IsCoverSnap(owner))
+			return ENodeResult.RUNNING;
 
 		// The route is the move for the whole clear or garrison, outside
 		// as well. A combat-move step is the strafe. The attack jog is
