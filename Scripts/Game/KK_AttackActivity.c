@@ -1114,6 +1114,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 				mover.m_vGoal = mover.m_vGoal + (right * buddy);
 				mover.m_vGoal[1] = stepped[1];
 
+				vector threat;
+				if (SquadThreat(threat))
+					mover.m_vGoal = SnapManeuverCover(body, mover.m_vGoal, threat);
+
 				if (SCR_BaseGameMode.KK_LogEnabled())
 				{
 					PrintFormat(
@@ -2404,6 +2408,63 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return best;
 	}
 
+	// Snap a maneuvering step goal to nearby solid cover on the lee side of the
+	// squad threat, so flanking pairs hug cover as they advance instead of
+	// stopping in the open.
+	protected vector SnapManeuverCover(IEntity body, vector goal, vector threat)
+	{
+		if (!body)
+			return goal;
+
+		vector origin = OnNavmesh(goal);
+		vector toThreat = threat - origin;
+		toThreat[1] = 0;
+		if (toThreat.Length() <= 0.5)
+			return goal;
+
+		toThreat.Normalize();
+
+		float reach = Math.Clamp(CoverRadius(), 8, 14);
+		vector best = goal;
+		float bestRun = -1;
+		int bestKind = 0;
+		bool found = false;
+
+		for (int step = 0; step < 16; step++)
+		{
+			float angle = (Math.PI2 * step) / 16;
+			vector dir = Vector(Math.Sin(angle), 0, Math.Cos(angle));
+
+			float distance;
+			int kind = ProbeCoverKind(origin, dir, reach, distance);
+			if (kind < 2)
+				continue;
+
+			vector hit = origin + (dir * distance);
+			hit[1] = origin[1];
+			vector candidate;
+			if (!LeeSpot(origin, hit, toThreat, candidate))
+				continue;
+
+			if (FlatDistance(body.GetOrigin(), candidate) < 2)
+				continue;
+
+			if (CoverCrowded(body, candidate) && kind <= bestKind)
+				continue;
+
+			float run = FlatDistance(origin, candidate);
+			if (found && (kind < bestKind || (kind == bestKind && run >= bestRun)))
+				continue;
+
+			found = true;
+			bestKind = kind;
+			bestRun = run;
+			best = candidate;
+		}
+
+		return best;
+	}
+
 	protected float CoverDistance(vector feet, vector right)
 	{
 		float left = RayCover(feet, right);
@@ -2559,6 +2620,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 			ReleaseCoverHold(agent);
 
 			vector goal = pair.m_vGoal + (right * side);
+			if (ContactManeuverOn() && !m_bAtPoint)
+			{
+				vector threat;
+				if (SquadThreat(threat))
+					goal = SnapManeuverCover(agent.GetControlledEntity(), goal, threat);
+			}
 			// Clear the enemy move before the sprint speed, or this step
 			// runs along the facing instead of the lane.
 			if (speed == EMovementType.SPRINT)
