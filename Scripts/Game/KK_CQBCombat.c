@@ -4439,15 +4439,7 @@ class KK_GarrisonHold
 	protected static ref map<IEntity, float> s_HealWaitSince = new map<IEntity, float>();
 
 	protected static ref array<IEntity> s_HealItems = new array<IEntity>();
-	protected static ref map<IEntity, vector> s_AttackHealGoal =
-		new map<IEntity, vector>();
-	protected static ref map<IEntity, float> s_AttackHealAt =
-		new map<IEntity, float>();
-	protected static ref map<IEntity, float> s_AttackHealCoverSince =
-		new map<IEntity, float>();
-	protected static ref set<IEntity> s_AttackHealCoverDone =
-		new set<IEntity>();
-	protected static const float ATTACK_HEAL_COVER_MAX_MS = 6000;
+	protected static ref set<IEntity> s_AttackHealOpen = new set<IEntity>();
 
 	// Clearing a house, or holding one. Attack uses neither of these.
 	static bool OnHouseOrder(IEntity soldier)
@@ -4616,6 +4608,18 @@ class KK_GarrisonHold
 		return false;
 	}
 
+	static void SetAttackHealOpen(IEntity soldier, bool open)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		if (open)
+			s_AttackHealOpen.Insert(body);
+		else
+			s_AttackHealOpen.RemoveItem(body);
+	}
+
 	// Hurt, and on a clear, garrison, or attack. A live clear cluster
 	// finishes first. Anyone outside those orders keeps the normal heal.
 	static bool CustomHealAllowed(IEntity soldier)
@@ -4624,17 +4628,12 @@ class KK_GarrisonHold
 		if (!NeedsMedical(body))
 			return false;
 
-		// Attack heals only when already mid-gesture, in cover from the threat,
-		// or out of combat—and only if he has a usable medical item.
 		if (IsAttackSearch(body))
 		{
-			if (s_HealGestureItem.Contains(body))
-				return true;
-
-			if (!InCoverFromThreat(body))
+			if (!s_AttackHealOpen.Contains(body))
 				return false;
 
-			return FindMedicalItem(body) != null;
+			return s_HealGestureItem.Contains(body) || FindMedicalItem(body) != null;
 		}
 
 		if (!OrderOwnsBehavior(body))
@@ -4646,184 +4645,10 @@ class KK_GarrisonHold
 		return true;
 	}
 
-	protected static void ClearAttackHealCover(IEntity body)
-	{
-		if (!body)
-			return;
-
-		s_AttackHealGoal.Remove(body);
-		s_AttackHealAt.Remove(body);
-		s_AttackHealCoverSince.Remove(body);
-		s_AttackHealCoverDone.RemoveItem(body);
-	}
-
-	static bool SeekingHealCover(IEntity soldier)
-	{
-		IEntity body = CharacterBody(soldier);
-		return body && s_AttackHealGoal.Contains(body);
-	}
-
-	static bool AttackHealGoal(IEntity soldier, out vector goal)
-	{
-		goal = vector.Zero;
-		IEntity body = CharacterBody(soldier);
-		if (!body || !s_AttackHealGoal.Contains(body))
-			return false;
-
-		goal = s_AttackHealGoal.Get(body);
-		return true;
-	}
-
-	protected static bool InCoverFromThreat(IEntity body)
-	{
-		if (!body || !GetGame())
-			return true;
-
-		BaseWorld world = GetGame().GetWorld();
-		if (!world)
-			return true;
-
-		RememberPressure(body);
-		if (!s_PressureAt.Contains(body))
-			return !AttackContactOpen(body);
-
-		vector origin = body.GetOrigin();
-		vector threat = s_PressureAt.Get(body);
-		vector away = origin - threat;
-		away[1] = 0;
-		if (away.Length() < 0.5)
-			return false;
-
-		vector eye = threat + Vector(0, 1.6, 0);
-		return !SightClear(world, body, eye, origin + Vector(0, 1.2, 0));
-	}
-
-	// Moves a wounded attack soldier into cover away from the threat before
-	// he stops to bandage. Returns true while still moving to that cover
-	// (or when backing off because he is still exposed in combat).
-	protected static bool SteerAttackHealCover(IEntity body, float now)
-	{
-		if (!body || !IsAttackSearch(body) || s_AttackHealCoverDone.Contains(body))
-			return false;
-
-		vector goal;
-		bool same = s_AttackHealGoal.Contains(body);
-		if (same)
-		{
-			goal = s_AttackHealGoal.Get(body);
-		}
-		else
-		{
-			if (!AttackContactOpen(body) || InCoverFromThreat(body))
-			{
-				s_AttackHealCoverDone.Insert(body);
-				return false;
-			}
-
-			if (!AttackReloadCover(body, goal, true))
-			{
-				// Exposed in combat with no real cover found: do not heal in the open.
-				BackOffHeal(body, now, 3000);
-				return true;
-			}
-
-			s_AttackHealGoal.Set(body, goal);
-			s_AttackHealCoverSince.Set(body, now);
-		}
-
-		vector flat = goal - body.GetOrigin();
-		flat[1] = 0;
-		float started = now;
-		if (s_AttackHealCoverSince.Contains(body))
-			started = s_AttackHealCoverSince.Get(body);
-
-		bool arrived = flat.Length() < 1.5;
-		bool timedOut = now - started >= ATTACK_HEAL_COVER_MAX_MS;
-		if (arrived || timedOut)
-		{
-			s_AttackHealGoal.Remove(body);
-			s_AttackHealAt.Remove(body);
-			s_AttackHealCoverSince.Remove(body);
-
-			if (!InCoverFromThreat(body))
-			{
-				// Still exposed to threat (timed out or spot isn't concealed): do not heal in the open.
-				BackOffHeal(body, now, 3000);
-				return true;
-			}
-
-			s_AttackHealCoverDone.Insert(body);
-
-			SCR_AIUtilityComponent stopUtility = UtilityOf(body);
-			if (stopUtility)
-			{
-				AIAgent stopAgent = AIAgent.Cast(stopUtility.GetOwner());
-				if (stopAgent)
-					KK_AgentMove.Halt(stopAgent);
-			}
-			HoldForHeal(body);
-			if (SCR_BaseGameMode.KK_LogEnabled())
-				PrintFormat("KK: Heal cover done (%1m) for %2", flat.Length().ToString(1, 1), body);
-			return true;
-		}
-
-		ReleaseEngageFeet(body);
-		ReleaseHealHold(body);
-		SetPinned(body, false);
-		EndEngageEpisode(body, false);
-		ReleasePerceivedEnemy(body);
-
-		float since = KK_AgentMove.REISSUE_INTERVAL_MS;
-		if (s_AttackHealAt.Contains(body))
-			since = now - s_AttackHealAt.Get(body);
-
-		bool stopped = AttackReloadStopped(body);
-		if (
-			same &&
-			((!stopped && since < KK_AgentMove.REISSUE_INTERVAL_MS) ||
-			(stopped && since < 450))
-		)
-		{
-			return true;
-		}
-
-		SCR_AIUtilityComponent utility = UtilityOf(body);
-		if (!utility)
-			return true;
-
-		AIAgent agent = AIAgent.Cast(utility.GetOwner());
-		if (!agent)
-			return true;
-
-		if (!same || stopped)
-			KK_AgentMove.Halt(agent);
-
-		SCR_AIMessage_Move message = SCR_AIMessage_Move.Create(
-			null,
-			goal,
-			EMovementType.RUN,
-			false,
-			null
-		);
-		message.m_fPriorityLevel = KK_AgentMove.AbsolutePriorityLevel();
-		message.SetReceiver(agent);
-		utility.m_Mailbox.RequestBroadcast(message, agent);
-
-		NoteOrderedSpeed(body, EMovementType.RUN);
-		SetCoverScramble(body, false);
-		SetBoundSprint(body, false);
-		LockSprintMove(body, false);
-		SyncFeet(body);
-
-		s_AttackHealAt.Set(body, now);
-		return true;
-	}
-
 	protected static void BackOffHeal(IEntity body, float now, float durationMs)
 	{
 		s_HealFailCount.Remove(body);
 		s_HealWaitSince.Remove(body);
-		ClearAttackHealCover(body);
 		ReleaseHealHold(body);
 		s_HealEmptyUntil.Set(body, now + durationMs);
 		s_NextHealAt.Set(body, now + durationMs);
@@ -4852,7 +4677,6 @@ class KK_GarrisonHold
 		{
 			s_HealFailCount.Remove(body);
 			s_HealWaitSince.Remove(body);
-			ClearAttackHealCover(body);
 			ReleaseHealHold(body);
 			return;
 		}
@@ -4874,11 +4698,6 @@ class KK_GarrisonHold
 			return;
 		}
 
-		// On an attack waypoint, move into cover away from the threat before
-		// stopping to bandage.
-		if (IsAttackSearch(body) && SteerAttackHealCover(body, now))
-			return;
-
 		// The gesture will not start while the rifle is up, a swap is
 		// playing, or he is still in the run. Drop the rifle and sprint
 		// here so the next tick can start the item without waiting on
@@ -4897,16 +4716,6 @@ class KK_GarrisonHold
 
 			if (now - s_HealWaitSince.Get(body) > 3000)
 			{
-				if (SCR_BaseGameMode.KK_LogEnabled())
-					PrintFormat(
-						"KK: Heal backoff (busy-wait) raised=%1 ads=%2 chg=%3 rld=%4 spr=%5 use=%6",
-						controller.IsWeaponRaised(),
-						controller.IsWeaponADS(),
-						controller.IsChangingItem(),
-						controller.IsReloading(),
-						controller.IsSprinting(),
-						controller.IsUsingItem()
-					);
 				BackOffHeal(body, now, 5000);
 				return;
 			}
@@ -4933,8 +4742,6 @@ class KK_GarrisonHold
 
 			if (fails >= 3)
 			{
-				if (SCR_BaseGameMode.KK_LogEnabled())
-					PrintFormat("KK: Heal backoff (start-failed) for %1", body);
 				BackOffHeal(body, now, 5000);
 				return;
 			}
@@ -5294,10 +5101,6 @@ class KK_GarrisonHold
 	{
 		IEntity body = CharacterBody(soldier);
 		if (!body)
-			return;
-
-		// Moving to cover before bandaging: keep his feet free until he arrives.
-		if (SeekingHealCover(body))
 			return;
 
 		LeaveWeaponForHeal(body);
@@ -5882,9 +5685,9 @@ class KK_GarrisonHold
 		}
 
 		s_AttackSearch.RemoveItem(body);
+		s_AttackHealOpen.RemoveItem(body);
 		s_AttackReloadGoal.Remove(body);
 		s_AttackReloadAt.Remove(body);
-		ClearAttackHealCover(body);
 		s_AttackGatherAt.Remove(body);
 		s_AttackGather.Remove(body);
 		s_CoverShift.RemoveItem(body);
@@ -7360,7 +7163,7 @@ class KK_GarrisonHold
 	// blocked. Samples stay in the rear arc so a wall ahead of him is not
 	// a reload goal. A close hit in one direction is skipped. It does not
 	// cancel the rest of the search. With no threat, the nearest wall.
-	protected static bool AttackReloadCover(IEntity body, out vector goal, bool requireHidden = false)
+	protected static bool AttackReloadCover(IEntity body, out vector goal)
 	{
 		goal = vector.Zero;
 		if (!body || !GetGame())
@@ -7438,9 +7241,6 @@ class KK_GarrisonHold
 
 		if (foundHidden)
 			return true;
-
-		if (requireHidden)
-			return false;
 
 		// Nothing hides him. Still leave the open ground toward the threat.
 		if (foundOpen)
@@ -14917,8 +14717,7 @@ modded class SCR_AICombatMoveLogicBase
 			IEntity healer = body;
 			if (!healer)
 				healer = owner;
-			if (!KK_GarrisonHold.SeekingHealCover(healer))
-				KK_GarrisonHold.HoldForHeal(healer);
+			KK_GarrisonHold.HoldForHeal(healer);
 			return ENodeResult.RUNNING;
 		}
 
@@ -16076,9 +15875,6 @@ modded class SCR_AIMoveIndividuallyBehavior
 			if (agent)
 				body = agent.GetControlledEntity();
 		}
-
-		if (KK_GarrisonHold.SeekingHealCover(body))
-			return false;
 
 		KK_GarrisonHold.HoldForHeal(body);
 		return true;

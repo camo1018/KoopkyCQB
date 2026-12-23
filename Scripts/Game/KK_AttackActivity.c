@@ -359,6 +359,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 		bool waypointFollows = HasFollowingWaypoint();
 		bool medic = KK_GarrisonHold.AttackMedicEnabled();
 		bool contact = SquadContactOpen();
+		foreach (KK_AttackPair healPair : m_aPairs)
+		{
+			if (!healPair)
+				continue;
+
+			foreach (AIAgent healAgent : healPair.m_aAgents)
+				KK_GarrisonHold.SetAttackHealOpen(healAgent, !contact);
+		}
 		if (!medic || contact)
 			EndTreatment(contact);
 		else
@@ -495,22 +503,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 				vector goal;
 				vector reloadGoal;
 				bool reloadCover = KK_GarrisonHold.AttackReloadGoal(agent.GetControlledEntity(), reloadGoal);
-				vector healGoal;
-				bool healCover = KK_GarrisonHold.AttackHealGoal(agent.GetControlledEntity(), healGoal);
-				thought.m_bCover = reloadCover || healCover || m_mContactCover.Contains(agent);
+				thought.m_bCover = reloadCover || m_mContactCover.Contains(agent);
 				thought.m_bHasGoal = WantedGoal(agent, pair, goal);
-				if (healCover)
-				{
-					thought.m_bHasGoal = true;
-					goal = healGoal;
-				}
 				thought.m_vGoal = goal;
 				if (thought.m_bHasGoal)
 				{
 					string kind = "step";
-					if (healCover)
-						kind = "heal cover";
-					else if (reloadCover)
+					if (reloadCover)
 						kind = "reload cover";
 					else if (thought.m_bCover)
 						kind = "cover";
@@ -4158,9 +4157,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 	{
 		IEntity body = agent.GetControlledEntity();
 		if (!body)
-			return true;
-
-		if (KK_GarrisonHold.HealingNow(agent))
 			return true;
 
 		// A dry gun cannot take the shoot-first plant. That plant cancels
