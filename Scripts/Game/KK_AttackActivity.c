@@ -1204,6 +1204,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		mover.m_iNudges = 0;
 		SetCrouch(agent, false);
 		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now);
+		if (agent.GetControlledEntity())
+			speed = VerifySprintSpeed(agent, agent.GetControlledEntity(), speed, now);
 		IssueAgent(agent, pair, mover, speed, now);
 	}
 
@@ -1328,9 +1330,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 				HoldEngageMove(agent, mover, now);
 				return;
 			}
-			ApplyWeaponForSpeed(agent, speed);
 			if (speed == EMovementType.RUN || speed == EMovementType.WALK)
 				FreeAdvanceFeet(agent);
+			ApplyWeaponForSpeed(agent, speed);
 			if (speed == EMovementType.SPRINT && KK_GarrisonHold.IsBoundSprint(agent))
 			{
 				if (!KK_AgentMove.CrossingObstacle(agent))
@@ -1490,11 +1492,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 		SetCrouch(agent, false);
-		ApplyWeaponForSpeed(agent, speed);
 		// A sprint already locks the combat steer. A jog does not, and the
 		// last fight keeps walking him, or holding him, off this step.
+		// Stand him before raising the rifle, since stance changes lower it.
 		if (speed == EMovementType.RUN || speed == EMovementType.WALK)
 			FreeAdvanceFeet(agent);
+		ApplyWeaponForSpeed(agent, speed);
 		if (speed == EMovementType.SPRINT)
 			ReleaseSprintLook(agent);
 		mover.m_fLastOrderAt = now;
