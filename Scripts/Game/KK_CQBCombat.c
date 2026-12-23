@@ -4667,8 +4667,33 @@ class KK_GarrisonHold
 		return true;
 	}
 
+	protected static bool InCoverFromThreat(IEntity body)
+	{
+		if (!body || !GetGame())
+			return true;
+
+		BaseWorld world = GetGame().GetWorld();
+		if (!world)
+			return true;
+
+		RememberPressure(body);
+		if (!s_PressureAt.Contains(body))
+			return true;
+
+		vector origin = body.GetOrigin();
+		vector threat = s_PressureAt.Get(body);
+		vector away = origin - threat;
+		away[1] = 0;
+		if (away.Length() < 0.5)
+			return false;
+
+		vector eye = threat + Vector(0, 1.6, 0);
+		return !SightClear(world, body, eye, origin + Vector(0, 1.2, 0));
+	}
+
 	// Moves a wounded attack soldier into cover away from the threat before
-	// he stops to bandage. Returns true while still moving to that cover.
+	// he stops to bandage. Returns true while still moving to that cover
+	// (or when backing off because he is still exposed in combat).
 	protected static bool SteerAttackHealCover(IEntity body, float now)
 	{
 		if (!body || !IsAttackSearch(body) || s_AttackHealCoverDone.Contains(body))
@@ -4682,10 +4707,17 @@ class KK_GarrisonHold
 		}
 		else
 		{
-			if (!AttackReloadCover(body, goal))
+			if (!AttackContactOpen(body) || InCoverFromThreat(body))
 			{
 				s_AttackHealCoverDone.Insert(body);
 				return false;
+			}
+
+			if (!AttackReloadCover(body, goal))
+			{
+				// Exposed in combat with no cover found: do not heal in the open.
+				BackOffHeal(body, now, 3000);
+				return true;
 			}
 
 			s_AttackHealGoal.Set(body, goal);
@@ -4698,11 +4730,21 @@ class KK_GarrisonHold
 		if (s_AttackHealCoverSince.Contains(body))
 			started = s_AttackHealCoverSince.Get(body);
 
-		if (flat.Length() < 1.5 || now - started >= ATTACK_HEAL_COVER_MAX_MS)
+		bool arrived = flat.Length() < 1.5;
+		bool timedOut = now - started >= ATTACK_HEAL_COVER_MAX_MS;
+		if (arrived || timedOut)
 		{
 			s_AttackHealGoal.Remove(body);
 			s_AttackHealAt.Remove(body);
 			s_AttackHealCoverSince.Remove(body);
+
+			if (!arrived && AttackContactOpen(body) && !InCoverFromThreat(body))
+			{
+				// Timed out while still exposed in combat: do not heal in the open.
+				BackOffHeal(body, now, 3000);
+				return true;
+			}
+
 			s_AttackHealCoverDone.Insert(body);
 
 			SCR_AIUtilityComponent stopUtility = UtilityOf(body);
