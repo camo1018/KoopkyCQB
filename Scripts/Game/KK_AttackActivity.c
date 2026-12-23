@@ -1464,6 +1464,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 
 		CancelAgent(agent);
+		KK_GarrisonHold.BrakeToZero(agent.GetControlledEntity());
 		KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
 		if (agent.GetControlledEntity())
 			KK_GarrisonHold.LockSprintMove(agent.GetControlledEntity(), false);
@@ -3198,6 +3199,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (started)
 			{
 				CancelAgent(agent);
+				KK_GarrisonHold.BrakeToZero(agent.GetControlledEntity());
 				// Sprint keeps the rifle down in the engine. Walk now, and
 				// send the stay on a later pass so this cancel cannot drop it.
 				// Crouch before the raise, or the stance change puts it down
@@ -4336,7 +4338,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				BindCoverPost(agent);
 				have = true;
 				gap = FlatDistance(body.GetOrigin(), spot);
-				planted = gap <= COVER_REACH;
+				planted = gap <= COVER_SNAP_REACH;
 				if (!planted)
 				{
 					m_CoverRotating.Insert(agent);
@@ -4350,6 +4352,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		{
 			if (!ordered || m_mContactOrder.Get(agent) >= 0)
 			{
+				CancelAgent(agent);
 				StopAdvanceAgent(agent);
 				KK_GarrisonHold.BrakeToZero(body);
 				m_mContactOrder.Set(agent, -1);
@@ -4358,6 +4361,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			}
 			else if (FlatSpeed(agent) > 0.15)
 			{
+				CancelAgent(agent);
 				KK_GarrisonHold.BrakeToZero(body);
 			}
 
