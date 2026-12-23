@@ -122,6 +122,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref map<AIAgent, float> m_mCoverMissAt = new map<AIAgent, float>();
 	protected ref map<AIAgent, float> m_mCoverDetourAt = new map<AIAgent, float>();
 	protected ref map<AIAgent, float> m_mCoverDetourCool = new map<AIAgent, float>();
+	protected ref map<AIAgent, float> m_mCoverStillAt = new map<AIAgent, float>();
+	protected ref map<AIAgent, float> m_mCoverSprintAt = new map<AIAgent, float>();
+	protected ref map<AIAgent, float> m_mCoverNoSprintUntil = new map<AIAgent, float>();
 	protected static const float COVER_MISS_COOLDOWN_MS = 1500;
 	protected ref map<AIAgent, EMovementType> m_mDynamicSpeed = new map<AIAgent, EMovementType>();
 	protected ref map<AIAgent, bool> m_mNearbyCover = new map<AIAgent, bool>();
@@ -289,6 +292,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected static const float COVER_DETOUR_ABORT_DOT = 0.45;
 	protected static const float COVER_DETOUR_ABORT_MS = 500;
 	protected static const float COVER_DETOUR_COOLDOWN_MS = 4000;
+	protected static const float COVER_STUCK_ABORT_MS = 2000;
+	protected static const float COVER_SPRINT_VERIFY_MS = 700;
+	protected static const float COVER_NO_SPRINT_MS = 3000;
 	// Below this he has stopped. Faster than this he is still on the sprint,
 	// and taking the sprint flag off turns that move into a sidestep.
 	protected static const float MEMBER_STOP = 1.25;
@@ -1244,6 +1250,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now);
+		speed = VerifySprintSpeed(agent, body, speed, now);
 
 		vector origin = body.GetOrigin();
 		float goalDist = FlatDistance(origin, mover.m_vGoal);
@@ -2960,6 +2967,49 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return true;
 	}
 
+	// If a requested SPRINT does not actually enter CharacterControllerComponent.IsSprinting()
+	// within COVER_SPRINT_VERIFY_MS (overweight, low stamina, tight corners, stalled),
+	// fall back to RUN with weapon raised for COVER_NO_SPRINT_MS.
+	protected EMovementType VerifySprintSpeed(
+		notnull AIAgent agent,
+		notnull IEntity body,
+		EMovementType wanted,
+		float now)
+	{
+		if (wanted != EMovementType.SPRINT)
+		{
+			m_mCoverSprintAt.Remove(agent);
+			return wanted;
+		}
+
+		if (m_mCoverNoSprintUntil.Contains(agent) && now < m_mCoverNoSprintUntil.Get(agent))
+		{
+			m_mCoverSprintAt.Remove(agent);
+			return EMovementType.RUN;
+		}
+
+		if (!m_mCoverSprintAt.Contains(agent))
+		{
+			m_mCoverSprintAt.Set(agent, now);
+			return EMovementType.SPRINT;
+		}
+
+		if (now - m_mCoverSprintAt.Get(agent) < COVER_SPRINT_VERIFY_MS)
+			return EMovementType.SPRINT;
+
+		CharacterControllerComponent ctrl = CharacterControllerComponent.Cast(
+			body.FindComponent(CharacterControllerComponent)
+		);
+		if (!ctrl || !ctrl.IsSprinting())
+		{
+			m_mCoverSprintAt.Remove(agent);
+			m_mCoverNoSprintUntil.Set(agent, now + COVER_NO_SPRINT_MS);
+			return EMovementType.RUN;
+		}
+
+		return EMovementType.SPRINT;
+	}
+
 	// A sprint bound drops the rifle so the run is not cut short. Walk, jog,
 	// and a hold keep it up.
 	protected void ApplyWeaponForSpeed(AIAgent agent, EMovementType speed)
@@ -4441,6 +4491,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactOrder.Remove(agent);
 				m_mCoverDetourAt.Remove(agent);
 				m_mCoverDetourCool.Remove(agent);
+				m_mCoverStillAt.Remove(agent);
+				m_mCoverSprintAt.Remove(agent);
+				m_mCoverNoSprintUntil.Remove(agent);
 				m_mReturnFireSince.Remove(agent);
 				m_mShotCoverAt.Remove(agent);
 				m_mShotSearchAt.Remove(agent);
@@ -4748,6 +4801,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (nearCover)
 		{
 			m_mCoverDetourAt.Remove(agent);
+			m_mCoverStillAt.Remove(agent);
+			m_mCoverSprintAt.Remove(agent);
 			if (gap > 1.8)
 				coverMoveSpeed = EMovementType.RUN;
 			else
@@ -4767,14 +4822,132 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 		else
 		{
-			if (wasScramble)
-				coverMoveSpeed = EMovementType.SPRINT;
-			else
-				coverMoveSpeed = DynamicAttackSpeed(agent, EMovementType.SPRINT, spot, now);
 			IEntity pathEnemy;
 			vector pathAim;
 			float travelSpeed;
 			vector travelDir = CoverTravelDir(body, spot, travelSpeed);
+
+			// Stuck / unreachable cover spot: if standing still for 2s while
+			// trying to reach cover (and not mid-climb), abandon this spot and
+			// pick another (or plant and fight with rifle raised).
+			if (have && travelSpeed <= 0.25 && !KK_AgentMove.CrossingObstacle(agent))
+			{
+				if (!m_mCoverStillAt.Contains(agent))
+				{
+					m_mCoverStillAt.Set(agent, now);
+				}
+				else if (now - m_mCoverStillAt.Get(agent) >= COVER_STUCK_ABORT_MS)
+				{
+					m_mCoverStillAt.Remove(agent);
+					m_mCoverSprintAt.Remove(agent);
+					m_mCoverDetourAt.Remove(agent);
+					RememberLeftCover(agent);
+					ReleaseCoverPost(agent);
+					m_mContactCover.Remove(agent);
+					m_mContactWall.Remove(agent);
+					m_mContactKind.Remove(agent);
+					m_mContactOrder.Remove(agent);
+					m_CoverRotating.RemoveItem(agent);
+
+					vector altSpot;
+					vector altWall;
+					int altKind;
+					m_bSkipCover = true;
+					m_vSkipCover = spot;
+					bool altPicked = PickContactCover(
+						body,
+						altSpot,
+						altWall,
+						altKind,
+						0,
+						0,
+						SeekCoverTowardPoint(),
+						0,
+						true
+					);
+					m_bSkipCover = false;
+
+					if (altPicked)
+					{
+						spot = altSpot;
+						wall = altWall;
+						kind = altKind;
+						m_mContactCover.Set(agent, spot);
+						m_mContactWall.Set(agent, wall);
+						m_mContactKind.Set(agent, kind);
+						BindCoverPost(agent);
+						ordered = false;
+						wasScramble = false;
+						travelDir = CoverTravelDir(body, spot, travelSpeed);
+
+						if (SCR_BaseGameMode.KK_LogEnabled())
+							PrintFormat("KK: Attack %1 stuck going to cover, repicked %2", SoldierName(agent), spot);
+					}
+					else
+					{
+						m_mCoverMissAt.Set(agent, now);
+						KK_GarrisonHold.SetCoverScramble(body, false);
+						KK_GarrisonHold.SetCoverShift(body, false);
+						KK_GarrisonHold.SetCoverApproach(body, false);
+						KK_GarrisonHold.SetCoverSnap(body, false);
+						KK_GarrisonHold.SetBoundSprint(body, false);
+						KK_GarrisonHold.LockSprintMove(body, false);
+						CancelAgent(agent);
+						KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
+						KK_GarrisonHold.PlantForContact(body);
+						ApplyWeaponForSpeed(agent, EMovementType.IDLE);
+						if (!KK_GarrisonHold.EngageHoldWeapon(body))
+							SetWeapon(agent, true);
+						KK_GarrisonHold.PressPerceivedEnemy(agent);
+						return true;
+					}
+				}
+			}
+			else
+			{
+				m_mCoverStillAt.Remove(agent);
+			}
+
+			// Verify an active cover sprint is actually sprinting. Overweight
+			// soldiers (e.g. AT), low stamina, or tight terrain can block
+			// sprint — drop to RUN with weapon raised instead of keeping the
+			// rifle lowered while walking/standing.
+			bool sprintFailed = false;
+			if (wasScramble)
+			{
+				if (!m_mCoverSprintAt.Contains(agent))
+				{
+					m_mCoverSprintAt.Set(agent, now);
+				}
+				else if (now - m_mCoverSprintAt.Get(agent) >= COVER_SPRINT_VERIFY_MS)
+				{
+					CharacterControllerComponent ctrl = CharacterControllerComponent.Cast(
+						body.FindComponent(CharacterControllerComponent)
+					);
+					if (!ctrl || !ctrl.IsSprinting())
+					{
+						sprintFailed = true;
+						m_mCoverSprintAt.Remove(agent);
+						m_mCoverNoSprintUntil.Set(agent, now + COVER_NO_SPRINT_MS);
+					}
+				}
+			}
+			else
+			{
+				m_mCoverSprintAt.Remove(agent);
+			}
+
+			bool noSprint =
+				sprintFailed ||
+				(m_mCoverNoSprintUntil.Contains(agent) && now < m_mCoverNoSprintUntil.Get(agent));
+
+			if (wasScramble && !noSprint)
+				coverMoveSpeed = EMovementType.SPRINT;
+			else if (noSprint)
+				coverMoveSpeed = EMovementType.RUN;
+			else
+				coverMoveSpeed = DynamicAttackSpeed(agent, EMovementType.SPRINT, spot, now);
+
 			bool threatInPath = have && KK_GarrisonHold.SpottedInForwardCone(
 				body,
 				travelDir,
@@ -4954,6 +5127,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			}
 			else if (coverMoveSpeed == EMovementType.SPRINT)
 			{
+				if (!m_mCoverSprintAt.Contains(agent))
+					m_mCoverSprintAt.Set(agent, now);
 				KK_GarrisonHold.SetCoverShift(body, false);
 				KK_GarrisonHold.SetCoverSnap(body, false);
 				KK_GarrisonHold.SetCoverScramble(body, true);
@@ -7525,6 +7700,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mCoverMissAt.Clear();
 		m_mCoverDetourAt.Clear();
 		m_mCoverDetourCool.Clear();
+		m_mCoverStillAt.Clear();
+		m_mCoverSprintAt.Clear();
+		m_mCoverNoSprintUntil.Clear();
 		m_mDynamicSpeed.Clear();
 		m_mNearbyCover.Clear();
 		m_mNearbyCoverAt.Clear();
@@ -7679,6 +7857,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		SendCancelMessagesToAllAgents();
 		m_mCoverDetourAt.Clear();
 		m_mCoverDetourCool.Clear();
+		m_mCoverStillAt.Clear();
+		m_mCoverSprintAt.Clear();
+		m_mCoverNoSprintUntil.Clear();
 		m_mDynamicSpeed.Clear();
 		m_mNearbyCover.Clear();
 		m_mNearbyCoverAt.Clear();
