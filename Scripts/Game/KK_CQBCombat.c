@@ -5,19 +5,6 @@ modded class SCR_AICombatComponent
 		m_SelectedTarget = null;
 	}
 
-	// Keeps vanilla attack behavior aimed at the same enemy HoldEngageShot
-	// chose, so the two do not thrash between different targets while planted.
-	void KK_SyncEngageTarget(BaseTarget target, vector aimPoint, bool visible)
-	{
-		if (!target)
-			return;
-
-		m_SelectedTarget = target;
-		m_SelectedTargetVisible = visible;
-		if (aimPoint != vector.Zero)
-			m_SelectedTargetDestinationPos = aimPoint;
-	}
-
 	// A last-seen point is not a target once the building order is over.
 	// A living enemy he can see stays. A cover hold keeps a living one
 	// the trace cannot confirm.
@@ -475,7 +462,6 @@ modded class SCR_AICombatComponent
 			if (KK_GarrisonHold.GetEngageAim(GetOwner(), engageAim))
 				m_SelectedTargetDestinationPos = engageAim;
 
-			KK_GarrisonHold.SyncCurrentEngageTarget(GetOwner());
 			return;
 		}
 
@@ -5867,74 +5853,12 @@ class KK_GarrisonHold
 		return muzzle.GetMuzzleType() == EMuzzleType.MT_RPGMuzzle;
 	}
 
-	static void SyncCurrentEngageTarget(IEntity soldier)
-	{
-		IEntity body = CharacterBody(soldier);
-		if (!body || !s_EngageAim.Contains(body))
-			return;
-
-		IEntity enemy = s_EngageAim.Get(body);
-		if (!IsFightable(enemy))
-			return;
-
-		vector point = vector.Zero;
-		GetEngageAim(body, point);
-		SyncEngageTarget(body, enemy, point);
-	}
-
-	protected static void SyncEngageTarget(IEntity body, IEntity enemy, vector point)
-	{
-		if (!body || !enemy)
-			return;
-
-		SCR_AICombatComponent combat = SCR_AICombatComponent.Cast(
-			body.FindComponent(SCR_AICombatComponent)
-		);
-		if (!combat)
-			return;
-
-		BaseTarget current = combat.GetCurrentTarget();
-		if (current && current.GetTargetEntity() == enemy)
-			return;
-
-		PerceptionComponent perception = PerceptionComponent.Cast(
-			body.FindComponent(PerceptionComponent)
-		);
-		if (!perception)
-			return;
-
-		bool visible = EngageSees(body, enemy);
-
-		s_EngageScan.Clear();
-		perception.GetTargetsList(s_EngageScan, ETargetCategory.ENEMY);
-		foreach (BaseTarget candidate : s_EngageScan)
-		{
-			if (candidate && candidate.GetTargetEntity() == enemy)
-			{
-				combat.KK_SyncEngageTarget(candidate, point, visible);
-				return;
-			}
-		}
-
-		s_EngageScan.Clear();
-		perception.GetTargetsList(s_EngageScan, ETargetCategory.DETECTED);
-		foreach (BaseTarget candidate : s_EngageScan)
-		{
-			if (candidate && candidate.GetTargetEntity() == enemy)
-			{
-				combat.KK_SyncEngageTarget(candidate, point, visible);
-				return;
-			}
-		}
-	}
-
 	protected static void HoldEngageShot(IEntity body, IEntity enemy, vector aim)
 	{
 		s_PerceivedFire.Insert(body);
 		vector point = AimPerceived(body, enemy, aim);
 		if (point != vector.Zero)
 			s_EngageAimPoint.Set(body, point);
-		SyncEngageTarget(body, enemy, point);
 		// Raise while the rifle is still coming around. The trigger waits
 		// until that aim is actually near the point.
 		bool onPoint = EngageAimOnPoint(body, point);
