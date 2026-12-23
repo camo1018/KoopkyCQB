@@ -14444,9 +14444,8 @@ class KK_GarrisonHold
 			request.m_eMovementType = EMovementType.RUN;
 		else
 			request.m_eMovementType = EMovementType.WALK;
-		bool hasAim = aimPos != vector.Zero;
-		request.m_bAimAtTarget = hasAim;
-		request.m_bAimAtTargetEnd = hasAim;
+		request.m_bAimAtTarget = false;
+		request.m_bAimAtTargetEnd = false;
 		request.m_fMoveDuration_s = 2.0;
 		request.m_vAvoidStraightPathDir = vector.Zero;
 
