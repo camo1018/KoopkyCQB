@@ -4417,7 +4417,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			ApplyWeaponForSpeed(agent, EMovementType.RUN);
 			KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
 		}
-		else if (MoveBehaviorActive(agent) && FlatSpeed(agent) > 0.4)
+		else
 		{
 			KK_GarrisonHold.SetCoverShift(body, false);
 			KK_GarrisonHold.SetCoverScramble(body, true);
@@ -4438,22 +4438,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.ClearSprintLook(body);
 			CancelLook(agent);
 			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
-		}
-		else
-		{
-			// While waiting for the move behavior and pathfinding to start
-			// moving him toward cover, keep his rifle up and let him shoot
-			// enemies without locking his feet.
-			KK_GarrisonHold.SetCoverScramble(body, false);
-			KK_GarrisonHold.SetCoverShift(body, true);
-			KK_GarrisonHold.LockSprintMove(body, false);
-			KK_GarrisonHold.ReleaseEngageFeet(agent);
-			KK_GarrisonHold.SetPinned(body, false);
-			KK_GarrisonHold.SetCoverApproach(body, true);
-			SetContactStance(agent, ECharacterStance.STAND);
-			ApplyWeaponForSpeed(agent, EMovementType.RUN);
-			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
-			KK_GarrisonHold.PressPerceivedEnemy(agent);
 		}
 
 		bool due = !ordered ||
