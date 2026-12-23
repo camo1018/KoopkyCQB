@@ -4224,7 +4224,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactKind.Set(agent, kind);
 				BindCoverPost(agent);
 				have = true;
-				planted = FlatDistance(body.GetOrigin(), spot) <= COVER_REACH;
+				gap = FlatDistance(body.GetOrigin(), spot);
+				planted = gap <= COVER_REACH;
 				if (!planted)
 				{
 					m_CoverRotating.Insert(agent);
