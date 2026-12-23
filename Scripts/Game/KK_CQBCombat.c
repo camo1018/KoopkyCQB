@@ -4618,6 +4618,9 @@ class KK_GarrisonHold
 		if (OnClearOrder(body) && !ClearHealOpen(body))
 			return true;
 
+		if (IsAttackSearch(body))
+			return true;
+
 		return CustomHealAllowed(body);
 	}
 
@@ -14444,8 +14447,9 @@ class KK_GarrisonHold
 			request.m_eMovementType = EMovementType.RUN;
 		else
 			request.m_eMovementType = EMovementType.WALK;
-		request.m_bAimAtTarget = false;
-		request.m_bAimAtTargetEnd = false;
+		bool hasAim = aimPos != vector.Zero;
+		request.m_bAimAtTarget = hasAim;
+		request.m_bAimAtTargetEnd = hasAim;
 		request.m_fMoveDuration_s = 2.0;
 		request.m_vAvoidStraightPathDir = vector.Zero;
 
@@ -14470,6 +14474,33 @@ class KK_GarrisonHold
 			return true;
 
 		return current.m_eState != SCR_EAICombatMoveRequestState.EXECUTING;
+	}
+
+	// Kills horizontal momentum immediately when planting on cover so turning
+	// toward the threat does not carry the soldier past the spot.
+	static void BrakeToZero(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		CancelCombatMove(body);
+		NoteOrderedSpeed(body, EMovementType.IDLE);
+
+		AICharacterMovementComponent movement = AICharacterMovementComponent.Cast(
+			body.FindComponent(AICharacterMovementComponent)
+		);
+		if (movement)
+			movement.SetMovementTypeWanted(EMovementType.IDLE);
+
+		Physics physics = body.GetPhysics();
+		if (physics)
+		{
+			vector velocity = physics.GetVelocity();
+			velocity[0] = 0;
+			velocity[2] = 0;
+			physics.SetVelocity(velocity);
+		}
 	}
 
 	// Attack movement ignores the post order. Zero walk speed leaves aiming alone.

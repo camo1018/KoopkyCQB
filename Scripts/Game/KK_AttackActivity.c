@@ -4351,9 +4351,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!ordered || m_mContactOrder.Get(agent) >= 0)
 			{
 				StopAdvanceAgent(agent);
+				KK_GarrisonHold.BrakeToZero(body);
 				m_mContactOrder.Set(agent, -1);
 				if (!m_mCoverHold.Contains(agent))
 					m_mCoverHold.Set(agent, now);
+			}
+			else if (FlatSpeed(agent) > 0.15)
+			{
+				KK_GarrisonHold.BrakeToZero(body);
 			}
 
 			// A wall gets a crouch. Open ground gets prone, unless that
@@ -4434,13 +4439,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.SetPinned(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, true);
 			SetContactStance(agent, ECharacterStance.CROUCH);
-			// Hold off turning toward the threat until he has stopped on the
-			// cover spot so aiming does not swing his final step off target.
-			KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
-			KK_GarrisonHold.ReleaseCombatAim(agent);
-			KK_GarrisonHold.ClearPathLook(body);
-			KK_GarrisonHold.ClearSprintLook(body);
-			CancelLook(agent);
 			ApplyWeaponForSpeed(agent, coverMoveSpeed);
 			KK_AgentMove.SetWantedSpeed(agent, coverMoveSpeed);
 			KK_GarrisonHold.SnapToCover(body, spot, CoverInterest(body), gap);
