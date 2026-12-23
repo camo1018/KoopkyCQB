@@ -14487,6 +14487,10 @@ class KK_GarrisonHold
 		CancelCombatMove(body);
 		NoteOrderedSpeed(body, EMovementType.IDLE);
 
+		CharacterControllerComponent controller = Controller(body);
+		if (controller)
+			controller.OverrideMaxSpeed(0);
+
 		AICharacterMovementComponent movement = AICharacterMovementComponent.Cast(
 			body.FindComponent(AICharacterMovementComponent)
 		);

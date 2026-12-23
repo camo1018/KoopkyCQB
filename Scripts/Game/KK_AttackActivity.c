@@ -190,9 +190,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// Close enough to the cover spot to plant. Looser than this and he
 	// stops short of the wall and stands in the open.
 	protected static const float COVER_REACH = 1.25;
-	protected static const float COVER_SNAP_REACH = 0.45;
-	protected static const float COVER_SNAP_STOP = 0.2;
-	protected static const float COVER_SNAP_SETTLE_MS = 1200;
+	protected static const float COVER_SNAP_REACH = 0.65;
+	protected static const float COVER_SNAP_STOP = 0.25;
+	protected static const float COVER_SNAP_SETTLE_MS = 500;
 	// Once he has planted, a crouch or a bump inside this does not send him again.
 	// Also where he drops out of sprint to raise his rifle as he arrives.
 	protected float CoverStick()
