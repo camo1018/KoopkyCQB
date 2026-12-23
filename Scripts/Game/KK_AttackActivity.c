@@ -5494,10 +5494,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (GetGame() && GetGame().GetWorld())
 			now = GetGame().GetWorld().GetWorldTime();
 		vector left = m_mContactCover.Get(agent);
+		bool duplicate = m_mLeftCover.Contains(agent) &&
+			m_mLeftCoverAt.Contains(agent) &&
+			now - m_mLeftCoverAt.Get(agent) < LEFT_COVER_MS &&
+			vector.DistanceSq(m_mLeftCover.Get(agent), left) < 0.01;
 		m_mLeftCover.Set(agent, left);
 		m_mLeftCoverAt.Set(agent, now);
 
-		if (SCR_BaseGameMode.KK_LogEnabled())
+		if (!duplicate && SCR_BaseGameMode.KK_LogEnabled())
 			PrintFormat("KK: Attack %1 left cover at %2", SoldierName(agent), left);
 	}
 

@@ -5722,6 +5722,13 @@ class KK_GarrisonHold
 		// Hands on a bandage or a grenade report a raised rifle and then
 		// refuse the shot. The rifle has to be the current weapon first.
 		EnsureEngageGun(body);
+		if (YieldsWeaponForHeal(body) || !CurrentWeapon(body))
+		{
+			SetFireWanted(body, false);
+			SetEngageStop(body, false);
+			ReleasePerceivedEnemy(body);
+			return;
+		}
 
 		if (CannotShoot(body))
 		{
