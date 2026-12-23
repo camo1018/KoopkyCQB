@@ -99,7 +99,10 @@ class KK_AgentMove
 		// bound, or cover sprint is allowed to start.
 		IEntity closeEnemy;
 		vector closeAim;
-		if (KK_GarrisonHold.SpottedWithinAttackClose(agent, closeEnemy, closeAim))
+		if (
+			!KK_GarrisonHold.IsBarrelBackoff(agent) &&
+			KK_GarrisonHold.SpottedWithinAttackClose(agent, closeEnemy, closeAim)
+		)
 		{
 			Halt(agent);
 			KK_GarrisonHold.PlantCloseOverride(agent);
@@ -218,7 +221,10 @@ class KK_AgentMove
 		{
 			IEntity closeEnemy;
 			vector closeAim;
-			if (KK_GarrisonHold.SpottedWithinAttackClose(agent, closeEnemy, closeAim))
+			if (
+				!KK_GarrisonHold.IsBarrelBackoff(agent) &&
+				KK_GarrisonHold.SpottedWithinAttackClose(agent, closeEnemy, closeAim)
+			)
 			{
 				KK_GarrisonHold.PlantCloseOverride(agent);
 				return;

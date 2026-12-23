@@ -3909,7 +3909,11 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 		if (KK_GarrisonHold.IsQuietReload(controlledEntity))
 			return;
 
-		controller.SetWeaponRaised(raised);
+		if (controller.IsWeaponRaised() != raised)
+			controller.SetWeaponRaised(raised);
+
+		if (raised && controller.IsPartiallyLowered())
+			controller.SetPartialLower(false);
 	}
 
 	protected void OrderWeaponRaised(notnull AIAgent agent, bool raised)

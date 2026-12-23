@@ -828,6 +828,8 @@ class KK_GarrisonHold
 	protected static ref set<IEntity> s_CoverApproach = new set<IEntity>();
 	// Final tactical step onto the exact cover spot via combat move.
 	protected static ref set<IEntity> s_CoverSnap = new set<IEntity>();
+	// Stepping back from a wall that is obstructing the raised weapon.
+	protected static ref set<IEntity> s_BarrelBackoff = new set<IEntity>();
 	// Unlocked while unconscious. The speed override does not stick until he is up.
 	protected static ref array<IEntity> s_SpeedRelease = {};
 	protected static bool s_bSpeedReleaseTicking;
@@ -1344,6 +1346,24 @@ class KK_GarrisonHold
 		return body && s_CoverSnap.Contains(body);
 	}
 
+	static void SetBarrelBackoff(IEntity soldier, bool backingOff)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		if (backingOff)
+			s_BarrelBackoff.Insert(body);
+		else
+			s_BarrelBackoff.RemoveItem(body);
+	}
+
+	static bool IsBarrelBackoff(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		return body && s_BarrelBackoff.Contains(body);
+	}
+
 	// Unconscious, still alive. Dead is handled by the caller that drops the hold.
 	static bool IsDown(IEntity soldier)
 	{
@@ -1381,6 +1401,7 @@ class KK_GarrisonHold
 
 		AbortShot(UtilityOf(body), body);
 		SetPinned(body, false);
+		SetBarrelBackoff(body, false);
 		SetMoveFire(body, false);
 		SetDoorFiring(body, false);
 		SetReturnFire(body, false);
@@ -1484,6 +1505,7 @@ class KK_GarrisonHold
 		ClearApproachGoal(agent);
 
 		IEntity body = agent.GetControlledEntity();
+		SetBarrelBackoff(body, false);
 		SetPinned(body, false);
 		if (!body)
 			return;
@@ -1557,8 +1579,33 @@ class KK_GarrisonHold
 			haveWanted = true;
 		}
 
+		// A leftover sprint order keeps the rifle in the sprint pose even
+		// after the bound flag is off. Walk and jog only sprint for a bound,
+		// a cover dash, or a reload dash.
+		if (
+			haveWanted &&
+			wanted == EMovementType.SPRINT &&
+			!SprintAllowed(body)
+		)
+		{
+			wanted = EMovementType.RUN;
+			s_OrderedSpeed.Set(body, wanted);
+		}
+
 		if (haveWanted && movement.GetMovementTypeWanted() != wanted)
 			movement.SetMovementTypeWanted(wanted);
+	}
+
+	static bool SprintAllowed(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		return IsBoundSprint(body) ||
+			IsCoverScramble(body) ||
+			SprintBeforeReload(body) ||
+			IsReloadBashing(body);
 	}
 
 	static void SetMedicHold(IEntity soldier, bool held)
@@ -5845,10 +5892,11 @@ class KK_GarrisonHold
 		NotePriorityTarget(body, enemy, now);
 
 		// A spotted man inside the close range owns the body. Cover sprints,
-		// bounds, and the advance step all stop for him.
+		// bounds, and the advance step all stop for him. A short barrel
+		// back-off finishes first so he can actually fire.
 		IEntity closeEnemy;
 		vector closeAim;
-		if (SpottedWithinAttackClose(body, closeEnemy, closeAim))
+		if (!IsBarrelBackoff(body) && SpottedWithinAttackClose(body, closeEnemy, closeAim))
 		{
 			bool wasSprinting = IsCoverScramble(body) || IsBoundSprint(body);
 			SetCoverScramble(body, false);
@@ -6926,7 +6974,7 @@ class KK_GarrisonHold
 
 			IEntity closeEnemy;
 			vector closeAim;
-			if (!SpottedWithinAttackClose(body, closeEnemy, closeAim))
+			if (IsBarrelBackoff(body) || !SpottedWithinAttackClose(body, closeEnemy, closeAim))
 				continue;
 
 			SetCoverScramble(body, false);
@@ -9401,7 +9449,9 @@ class KK_GarrisonHold
 		bool known = s_MoveWeaponKnown.Contains(body);
 		bool wasRaised = s_MoveWeaponUp.Contains(body);
 		bool liveRaised = WeaponIsRaised(body);
-		if (raised && liveRaised)
+		// Low ready still reports raised. That pose is not the high ready
+		// the step is supposed to carry, so the raise is not settled yet.
+		if (raised && liveRaised && !WeaponIsPartial(body))
 		{
 			s_RaiseSettled.Insert(body);
 			s_MoveWeaponKnown.Insert(body);
@@ -9451,7 +9501,12 @@ class KK_GarrisonHold
 			return true;
 
 		if (liveRaised == raised)
+		{
+			if (raised && WeaponIsPartial(body))
+				return true;
+
 			return false;
+		}
 
 		// The 500 ms above has passed. A later node put the rifle down, or
 		// the first raise never settled. Attack engage uses its own wait.
@@ -9484,8 +9539,14 @@ class KK_GarrisonHold
 
 	protected static bool RequestWeaponStance(IEntity body, bool raised)
 	{
+		// Already up, but sitting in low ready. Lifting that pose does not
+		// need another SetWeaponRaised, which would restart the raise.
+		bool liftedPartial = false;
+		if (raised && WeaponIsRaised(body) && WeaponIsPartial(body))
+			liftedPartial = ClearPartialLower(body);
+
 		if (!NeedsWeaponStance(body, raised))
-			return false;
+			return liftedPartial;
 
 		s_MoveWeaponKnown.Insert(body);
 		if (raised)
@@ -9503,7 +9564,10 @@ class KK_GarrisonHold
 
 		SetWeaponRaised(body, raised);
 		if (raised)
+		{
+			ClearPartialLower(body);
 			s_RaiseSentAt.Set(body, WorldTime());
+		}
 		return true;
 	}
 
@@ -9511,6 +9575,27 @@ class KK_GarrisonHold
 	{
 		CharacterControllerComponent controller = Controller(CharacterBody(soldier));
 		return controller && controller.IsWeaponRaised();
+	}
+
+	static bool WeaponIsPartial(IEntity soldier)
+	{
+		CharacterControllerComponent controller = Controller(CharacterBody(soldier));
+		return controller && controller.IsPartiallyLowered();
+	}
+
+	static bool WeaponIsHighReady(IEntity soldier)
+	{
+		return WeaponIsRaised(soldier) && !WeaponIsPartial(soldier);
+	}
+
+	protected static bool ClearPartialLower(IEntity body)
+	{
+		CharacterControllerComponent controller = Controller(body);
+		if (!controller || !controller.IsPartiallyLowered())
+			return false;
+
+		controller.SetPartialLower(false);
+		return true;
 	}
 
 	static void SetGarrisonBuilding(IEntity soldier, IEntity building)
@@ -13611,8 +13696,14 @@ class KK_GarrisonHold
 	protected static void SetWeaponRaised(IEntity body, bool raised)
 	{
 		CharacterControllerComponent controller = Controller(body);
-		if (controller)
+		if (!controller)
+			return;
+
+		if (controller.IsWeaponRaised() != raised)
 			controller.SetWeaponRaised(raised);
+
+		if (raised)
+			ClearPartialLower(body);
 	}
 
 	// Hold fire never shoots. Return fire shoots once the group already
@@ -14594,7 +14685,12 @@ class KK_GarrisonHold
 
 	// Final tactical step onto the exact cover spot using combat move.
 	// Keeps rifle up and avoids the coarse stopping radius of MoveIndividually.
-	static bool SnapToCover(IEntity soldier, vector spot, vector aimPos, float gap)
+	static bool SnapToCover(
+		IEntity soldier,
+		vector spot,
+		vector aimPos,
+		float gap,
+		ECharacterStance stance = ECharacterStance.CROUCH)
 	{
 		IEntity body = CharacterBody(soldier);
 		if (!body)
@@ -14613,6 +14709,7 @@ class KK_GarrisonHold
 			current.m_eState == SCR_EAICombatMoveRequestState.EXECUTING &&
 			current.m_eDirection == SCR_EAICombatMoveDirection.CUSTOM_POS &&
 			!current.m_bTryFindCover &&
+			current.m_eStanceEnd == stance &&
 			vector.Distance(current.m_vMovePos, spot) < 0.25
 		)
 		{
@@ -14630,8 +14727,8 @@ class KK_GarrisonHold
 		request.m_eDirection = SCR_EAICombatMoveDirection.CUSTOM_POS;
 		request.m_bTryFindCover = false;
 		request.m_bFailIfNoCover = false;
-		request.m_eStanceMoving = ECharacterStance.CROUCH;
-		request.m_eStanceEnd = ECharacterStance.CROUCH;
+		request.m_eStanceMoving = stance;
+		request.m_eStanceEnd = stance;
 		if (gap > 1.8)
 			request.m_eMovementType = EMovementType.RUN;
 		else

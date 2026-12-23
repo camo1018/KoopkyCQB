@@ -180,7 +180,7 @@ modded class SCR_BaseGameMode
 	[Attribute("2.75", UIWidgets.EditBox, "Meters from the cover spot where the soldier drops out of sprint to raise his rifle and can settle into cover.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverStick;
 
-	[Attribute("60", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, when the nearest known enemy is at least this far away, the soldier sprints to cover or his step goal. 0 disables dynamic combat speed.", category: "Koopky CQB/Attack")]
+	[Attribute("60", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, when the nearest known enemy is at least this far away, the soldier sprints to cover. 0 disables dynamic combat speed.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackSprintRange;
 
 	[Attribute("20", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, when the nearest known enemy is within this range (outside close range), the soldier walks with weapon raised. Between this and sprint range, he jogs with weapon raised. 0 disables walking.", category: "Koopky CQB/Attack")]

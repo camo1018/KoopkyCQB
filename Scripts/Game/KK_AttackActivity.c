@@ -143,6 +143,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// Already left one cover for the next. A close enemy does not plant him again.
 	// Who is standing because a crouch at this spot obstructed the weapon.
 	protected ref set<AIAgent> m_BarrelStand = new set<AIAgent>();
+	// When standing weapon obstruction started while planted at cover.
+	protected ref map<AIAgent, float> m_mBarrelObstructAt = new map<AIAgent, float>();
+	// How many times this soldier backed off from the current cover spot.
+	protected ref map<AIAgent, int> m_mBarrelBackoffs = new map<AIAgent, int>();
+	// Active short step back to clear weapon obstruction against a wall.
+	protected ref set<AIAgent> m_BarrelBackoff = new set<AIAgent>();
+	// Cooldown after a failed back-off / alternate cover search.
+	protected ref map<AIAgent, float> m_mBarrelBackoffCool = new map<AIAgent, float>();
 	protected bool m_bSkipCover;
 	protected vector m_vSkipCover;
 	// Cover he left when the contact ended. The next pick will not
@@ -295,6 +303,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected static const float COVER_STUCK_ABORT_MS = 2000;
 	protected static const float COVER_SPRINT_VERIFY_MS = 700;
 	protected static const float COVER_NO_SPRINT_MS = 3000;
+	protected static const float COVER_BARREL_BACKOFF_MS = 400;
+	protected static const float COVER_BACKOFF_SETTLE_MS = 1200;
+	protected static const float COVER_BARREL_BACKOFF_COOL_MS = 2000;
+	protected static const int COVER_BARREL_MAX_BACKOFFS = 3;
 	// Below this he has stopped. Faster than this he is still on the sprint,
 	// and taking the sprint flag off turns that move into a sidestep.
 	protected static const float MEMBER_STOP = 1.25;
@@ -753,6 +765,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			why = "reloading, running to cover";
 		else if (SoldierContact(agent) && !m_mContactCover.Contains(agent))
 			why = "contact, no cover found";
+		else if (m_BarrelBackoff.Contains(agent))
+			why = "contact, backing off cover";
 		else if (m_mContactCover.Contains(agent))
 			why = "contact, running to cover";
 		else if (mover.m_bDeviationHold)
@@ -832,7 +846,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			stance = StanceName(body);
 			pinned = KK_GarrisonHold.IsPinned(body);
 			sprint = KK_GarrisonHold.IsBoundSprint(body);
-			raised = KK_GarrisonHold.WeaponIsRaised(body);
+			raised = KK_GarrisonHold.WeaponIsHighReady(body);
 		}
 
 		float resume = 0;
@@ -866,12 +880,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 			Math.Round(ordered * 10) * 0.1,
 			mover.m_iNudges
 		);
+		bool partial = body && KK_GarrisonHold.WeaponIsPartial(body);
+		bool scramble = body && KK_GarrisonHold.IsCoverScramble(body);
 		string bodyLine = string.Format(
-			"stance %1  pin %2  sprint %3  raised %4  climb %5  door %6  plant %7",
+			"stance %1  pin %2  sprint %3  raised %4  low %5  scramble %6  climb %7  door %8  plant %9",
 			stance,
 			Flag(pinned),
 			Flag(sprint),
 			Flag(raised),
+			Flag(partial),
+			Flag(scramble),
 			Flag(KK_AgentMove.CrossingObstacle(agent)),
 			Flag(m_mDoors.Contains(agent) && m_mDoors.Get(agent) != null),
 			Flag(EngagePlantHolds(agent))
@@ -1203,7 +1221,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		mover.m_fBestGoalDist = FlatDistance(from, mover.m_vGoal);
 		mover.m_iNudges = 0;
 		SetCrouch(agent, false);
-		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now);
+		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now, false);
 		if (agent.GetControlledEntity())
 			speed = VerifySprintSpeed(agent, agent.GetControlledEntity(), speed, now);
 		IssueAgent(agent, pair, mover, speed, now);
@@ -1251,7 +1269,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			mover.m_sFeet = "door, standing in the frame";
 		}
 
-		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now);
+		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now, false);
 		speed = VerifySprintSpeed(agent, body, speed, now);
 
 		vector origin = body.GetOrigin();
@@ -1299,7 +1317,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		bool wasBoundSprint = KK_GarrisonHold.IsBoundSprint(agent);
-		bool sprintFlipped = wasBoundSprint && speed != EMovementType.SPRINT;
+		bool wasCoverScramble = KK_GarrisonHold.IsCoverScramble(body);
+		bool sprintFlipped = (wasBoundSprint || wasCoverScramble) && speed != EMovementType.SPRINT;
 		bool needsReissue = standing || !MovingIndividually(agent) || sprintFlipped;
 		if (needsReissue && (sprintFlipped || now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS))
 		{
@@ -1324,6 +1343,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 		{
 			if (mover.m_sFeet == "")
 				mover.m_sFeet = "step is current";
+			if (speed != EMovementType.SPRINT)
+			{
+				KK_GarrisonHold.SetBoundSprint(agent, false);
+				KK_GarrisonHold.SetCoverScramble(body, false);
+			}
 			KK_AgentMove.SetWantedSpeed(agent, speed);
 			if (EngagePlantHolds(agent))
 			{
@@ -1469,6 +1493,15 @@ class KK_AttackActivity : SCR_AIActivityBase
 			priority = KK_AgentMove.AbsolutePriorityLevel();
 
 		vector goal = mover.m_vGoal + (right * MemberSide(pair, agent));
+		IEntity body = agent.GetControlledEntity();
+		bool wasSprinting = KK_GarrisonHold.IsBoundSprint(agent) || KK_GarrisonHold.IsCoverScramble(body);
+		if (speed != EMovementType.SPRINT)
+		{
+			// Clear sprint flags before Issue so SyncFeet writes the non-sprint
+			// wanted speed immediately instead of holding SPRINT.
+			KK_GarrisonHold.SetBoundSprint(agent, false);
+			KK_GarrisonHold.SetCoverScramble(body, false);
+		}
 		// Clear the enemy move before the sprint speed, or this step
 		// runs along the facing instead of the lane.
 		if (speed == EMovementType.SPRINT)
@@ -1497,6 +1530,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		// Stand him before raising the rifle, since stance changes lower it.
 		if (speed == EMovementType.RUN || speed == EMovementType.WALK)
 			FreeAdvanceFeet(agent);
+		if (wasSprinting && speed != EMovementType.SPRINT)
+			KK_GarrisonHold.RaiseAfterSprint(agent);
 		ApplyWeaponForSpeed(agent, speed);
 		if (speed == EMovementType.SPRINT)
 			ReleaseSprintLook(agent);
@@ -2752,59 +2787,80 @@ class KK_AttackActivity : SCR_AIActivityBase
 	}
 
 	// Dynamic combat speed for attack waypoints. Outside combat, keeps the
-	// pace default. In combat: sprints if exposed with no nearby cover and
-	// still moving to the destination, or if the nearest known enemy is far;
-	// jogs with weapon raised at mid-range; walks with weapon raised when close.
+	// pace default. In combat: when allowSprint is true (e.g. running to
+	// cover), sprints if exposed with no nearby cover and still moving to
+	// the destination, or if the nearest known enemy is far; jogs with
+	// weapon raised at mid-range; walks with weapon raised when close.
+	// When allowSprint is false (step movement), stays weapon-up (RUN/WALK)
+	// throughout combat.
 	protected EMovementType DynamicAttackSpeed(
 		notnull AIAgent agent,
 		EMovementType baseSpeed,
 		vector destination,
-		float now)
+		float now,
+		bool allowSprint = true)
 	{
+		IEntity body = agent.GetControlledEntity();
+		if (!body)
+			return baseSpeed;
+
 		float sprintRange = SprintRange();
-		if (sprintRange <= 0)
+		if (allowSprint && sprintRange <= 0)
 		{
 			m_mDynamicSpeed.Remove(agent);
 			return baseSpeed;
 		}
-
-		IEntity body = agent.GetControlledEntity();
-		if (!body)
-			return baseSpeed;
 
 		vector threat;
 		float threatDist;
 		if (!NearestCombatThreat(body, threat, threatDist))
 		{
 			m_mDynamicSpeed.Remove(agent);
+			if (!allowSprint && SquadContactOpen())
+			{
+				if (baseSpeed == EMovementType.SPRINT)
+					return EMovementType.RUN;
+				return baseSpeed;
+			}
 			return baseSpeed;
 		}
 
-		float destDist = FlatDistance(body.GetOrigin(), destination);
-		bool movingTowardNearThreat = false;
-		if (threatDist <= COVER_PATH_THREAT_RANGE && destDist > 0.5 && threatDist > 0.5)
+		if (!allowSprint && sprintRange <= 0)
 		{
-			vector toDest = destination - body.GetOrigin();
-			toDest[1] = 0;
-			vector toThreat = threat - body.GetOrigin();
-			toThreat[1] = 0;
-			if (toDest.Length() > 0.5 && toThreat.Length() > 0.5)
-			{
-				toDest.Normalize();
-				toThreat.Normalize();
-				movingTowardNearThreat = vector.Dot(toDest, toThreat) > 0.35;
-			}
+			m_mDynamicSpeed.Remove(agent);
+			if (baseSpeed == EMovementType.SPRINT)
+				return EMovementType.RUN;
+			return baseSpeed;
 		}
 
-		if (
-			!movingTowardNearThreat &&
-			OpenCoverRadius() > 0 &&
-			destDist > CoverStick() &&
-			!HasNearbyCover(agent, body, threat, now)
-		)
+		if (allowSprint)
 		{
-			m_mDynamicSpeed.Set(agent, EMovementType.SPRINT);
-			return EMovementType.SPRINT;
+			float destDist = FlatDistance(body.GetOrigin(), destination);
+			bool movingTowardNearThreat = false;
+			if (threatDist <= COVER_PATH_THREAT_RANGE && destDist > 0.5 && threatDist > 0.5)
+			{
+				vector toDest = destination - body.GetOrigin();
+				toDest[1] = 0;
+				vector toThreat = threat - body.GetOrigin();
+				toThreat[1] = 0;
+				if (toDest.Length() > 0.5 && toThreat.Length() > 0.5)
+				{
+					toDest.Normalize();
+					toThreat.Normalize();
+					movingTowardNearThreat = vector.Dot(toDest, toThreat) > 0.35;
+				}
+			}
+
+			if (
+				!movingTowardNearThreat &&
+				OpenCoverRadius() > 0 &&
+				destDist > CoverStick() &&
+				!HasNearbyCover(agent, body, threat, now)
+			)
+			{
+				m_mDynamicSpeed.Set(agent, EMovementType.SPRINT);
+				return EMovementType.SPRINT;
+			}
 		}
 
 		float walkRange = WalkRange();
@@ -2822,7 +2878,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			walkThreshold = walkRange + SPEED_HYSTERESIS;
 
 		EMovementType chosen = EMovementType.RUN;
-		if (threatDist >= sprintThreshold)
+		if (allowSprint && threatDist >= sprintThreshold)
 			chosen = EMovementType.SPRINT;
 		else if (walkRange > 0 && threatDist <= walkThreshold)
 			chosen = EMovementType.WALK;
@@ -3039,8 +3095,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
+		KK_GarrisonHold.NoteOrderedSpeed(agent, speed);
 		bool wasSprinting = KK_GarrisonHold.IsBoundSprint(agent);
 		KK_GarrisonHold.SetBoundSprint(agent, false);
+		KK_GarrisonHold.SetCoverScramble(agent, false);
 		KK_GarrisonHold.SetAdvancing(agent, true);
 		if (wasSprinting)
 			KK_GarrisonHold.RaiseAfterSprint(agent);
@@ -3213,7 +3271,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			CharacterControllerComponent.Cast(
 				body.FindComponent(CharacterControllerComponent)
 			);
-		if (!controller || controller.GetStance() != ECharacterStance.CROUCH)
+		if (!controller || controller.GetStance() == ECharacterStance.STAND)
 			return false;
 
 		if (!controller.IsWeaponRaised())
@@ -3223,6 +3281,515 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return false;
 
 		m_BarrelStand.Insert(agent);
+		return true;
+	}
+
+	// Raised weapon is physically in nearby cover/wall geometry, so he cannot shoot.
+	protected bool WeaponBarrelObstructed(IEntity body)
+	{
+		if (!body)
+			return false;
+
+		CharacterControllerComponent controller =
+			CharacterControllerComponent.Cast(
+				body.FindComponent(CharacterControllerComponent)
+			);
+		if (!controller)
+			return false;
+
+		if (!controller.IsWeaponRaised() || controller.IsReloading() || controller.IsChangingItem())
+			return false;
+
+		return controller.GetWeaponObstructedState() != 0;
+	}
+
+	// True when standing with a raised weapon is still physically obstructed
+	// by nearby cover/wall geometry so the soldier cannot shoot.
+	protected bool StandingBarrelObstructed(IEntity body)
+	{
+		if (!WeaponBarrelObstructed(body))
+			return false;
+
+		CharacterControllerComponent controller =
+			CharacterControllerComponent.Cast(
+				body.FindComponent(CharacterControllerComponent)
+			);
+		return controller && controller.GetStance() == ECharacterStance.STAND;
+	}
+
+	protected void ClearBarrelBackoffState(AIAgent agent, bool resetTries = true)
+	{
+		if (!agent)
+			return;
+
+		m_BarrelBackoff.RemoveItem(agent);
+		m_mBarrelObstructAt.Remove(agent);
+		if (resetTries)
+		{
+			m_mBarrelBackoffs.Remove(agent);
+			m_mBarrelBackoffCool.Remove(agent);
+		}
+
+		IEntity body = agent.GetControlledEntity();
+		if (body)
+			KK_GarrisonHold.SetBarrelBackoff(body, false);
+	}
+
+	// Finds a short step away from the obstructing wall/fence so the raised
+	// weapon barrel clears the obstacle and the soldier can shoot.
+	protected bool PickBarrelBackoffSpot(
+		IEntity body,
+		vector wall,
+		out vector backSpot)
+	{
+		if (!body || !m_Pathfinding)
+			return false;
+
+		vector origin = body.GetOrigin();
+		backSpot = origin;
+
+		vector blockDir = vector.Zero;
+		CharacterControllerComponent controller =
+			CharacterControllerComponent.Cast(
+				body.FindComponent(CharacterControllerComponent)
+			);
+		if (controller)
+		{
+			AimingComponent aiming = controller.GetAimingComponent();
+			if (aiming)
+			{
+				blockDir = aiming.GetAimingDirectionWorld();
+				blockDir[1] = 0;
+			}
+		}
+
+		if (blockDir.Length() <= 0.1)
+		{
+			vector transform[4];
+			body.GetWorldTransform(transform);
+			blockDir = transform[2];
+			blockDir[1] = 0;
+		}
+
+		if (blockDir.Length() <= 0.1)
+		{
+			blockDir = wall;
+			blockDir[1] = 0;
+		}
+
+		if (blockDir.Length() <= 0.1)
+		{
+			blockDir = CoverInterest(body) - origin;
+			blockDir[1] = 0;
+		}
+
+		if (blockDir.Length() <= 0.1)
+			return false;
+
+		blockDir.Normalize();
+		vector away = -blockDir;
+		vector right = Vector(-away[2], 0, away[0]);
+
+		vector threat;
+		bool hasThreat = ContactThreat(body, threat);
+		float clearReach = 1.4;
+		float currentClear = BarrelClearance(body, origin, blockDir, clearReach);
+
+		float maxStep = CoverStick() - 0.15;
+		if (maxStep < 0.95)
+			maxStep = 0.95;
+
+		float rawSteps[3] = { 1.45, 1.95, 1.05 };
+		float angles[7] = { 0, -35, 35, -70, 70, -95, 95 };
+
+		bool foundBest = false;
+		float bestClear = currentClear + 0.15;
+		vector bestSpot = origin;
+
+		for (int s = 0; s < 3; s++)
+		{
+			float dist = rawSteps[s];
+			if (dist > maxStep)
+				dist = maxStep;
+
+			for (int a = 0; a < 7; a++)
+			{
+				float rad = angles[a] * Math.DEG2RAD;
+				vector dir = (away * Math.Cos(rad)) + (right * Math.Sin(rad));
+				vector raw = origin + (dir * dist);
+				raw[1] = origin[1];
+
+				vector candidate;
+				if (!m_Pathfinding.GetClosestPositionOnNavmesh(raw, Vector(0.75, 1.5, 0.75), candidate))
+					continue;
+
+				if (Math.AbsFloat(candidate[1] - origin[1]) > 1.2)
+					continue;
+
+				float moved = FlatDistance(origin, candidate);
+				if (moved < 0.75 || moved > maxStep + 0.35)
+					continue;
+
+				vector moveDir = candidate - origin;
+				moveDir[1] = 0;
+				moveDir.Normalize();
+				if (vector.Dot(moveDir, blockDir) > 0.25)
+					continue;
+
+				if (!BackoffPathClear(body, origin, candidate))
+					continue;
+
+				vector aimToward = blockDir;
+				if (hasThreat)
+				{
+					vector toThreat = threat - candidate;
+					toThreat[1] = 0;
+					if (toThreat.Length() > 0.5)
+					{
+						toThreat.Normalize();
+						aimToward = toThreat;
+					}
+				}
+
+				float clearance = BarrelClearance(body, candidate, aimToward, clearReach);
+				if (clearance >= clearReach - 0.05)
+				{
+					backSpot = candidate;
+					return true;
+				}
+
+				if (clearance > bestClear)
+				{
+					bestClear = clearance;
+					bestSpot = candidate;
+					foundBest = true;
+				}
+			}
+		}
+
+		if (foundBest)
+		{
+			backSpot = bestSpot;
+			return true;
+		}
+
+		// The obstruction can be a thin post the clearance ray misses.
+		// A short step straight back is still the move that unsticks him.
+		float fallback = 1.15;
+		if (fallback > maxStep)
+			fallback = maxStep;
+		vector rawBack = origin + (away * fallback);
+		rawBack[1] = origin[1];
+		vector fallbackSpot;
+		if (
+			m_Pathfinding.GetClosestPositionOnNavmesh(rawBack, Vector(0.75, 1.5, 0.75), fallbackSpot) &&
+			Math.AbsFloat(fallbackSpot[1] - origin[1]) <= 1.2
+		)
+		{
+			float moved = FlatDistance(origin, fallbackSpot);
+			if (moved >= 0.75 && moved <= maxStep + 0.35 && BackoffPathClear(body, origin, fallbackSpot))
+			{
+				backSpot = fallbackSpot;
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	protected bool BackoffPathClear(IEntity body, vector from, vector to)
+	{
+		BaseWorld world;
+		if (GetGame())
+			world = GetGame().GetWorld();
+		if (!world)
+			return true;
+
+		vector delta = to - from;
+		delta[1] = 0;
+		float dist = delta.Length();
+		if (dist <= 0.35)
+			return true;
+
+		delta = delta / dist;
+		float reach = dist - 0.3;
+		if (reach <= 0.1)
+			return true;
+
+		if (!m_CoverTrace)
+			m_CoverTrace = new TraceParam();
+
+		float heights[2] = { 0.65, 1.25 };
+		for (int i = 0; i < 2; i++)
+		{
+			vector start = from + Vector(0, heights[i], 0) + (delta * 0.2);
+			m_CoverTrace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
+			m_CoverTrace.Start = start;
+			m_CoverTrace.End = start + (delta * reach);
+			m_CoverTrace.Exclude = body;
+			m_CoverTrace.TraceEnt = null;
+
+			float fraction = world.TraceMove(m_CoverTrace, FilterCover);
+			if (fraction >= 0.98)
+				continue;
+
+			IEntity hit = m_CoverTrace.TraceEnt;
+			string material = m_CoverTrace.TraceMaterial;
+			if (!CoverNameIsFoliage(hit, material) && !CoverNameIsRoad(hit, material))
+				return false;
+		}
+
+		return true;
+	}
+
+	protected float BarrelClearance(IEntity body, vector spot, vector aimDir, float reach)
+	{
+		BaseWorld world;
+		if (GetGame())
+			world = GetGame().GetWorld();
+		if (!world || reach <= 0)
+			return reach;
+
+		if (!m_CoverTrace)
+			m_CoverTrace = new TraceParam();
+
+		vector start = spot + Vector(0, 1.4, 0);
+		m_CoverTrace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
+		m_CoverTrace.Start = start;
+		m_CoverTrace.End = start + (aimDir * reach);
+		m_CoverTrace.Exclude = body;
+		m_CoverTrace.TraceEnt = null;
+
+		float fraction = world.TraceMove(m_CoverTrace, FilterCover);
+		if (fraction >= 0.98)
+			return reach;
+
+		IEntity hit = m_CoverTrace.TraceEnt;
+		string material = m_CoverTrace.TraceMaterial;
+		if (CoverNameIsFoliage(hit, material) || CoverNameIsRoad(hit, material))
+			return reach;
+
+		return fraction * reach;
+	}
+
+	// Planted and still unable to shoot because the barrel is in the wall.
+	// Stand first if he is low, then take a short step back.
+	protected bool TryBarrelBackoffFromPlant(
+		AIAgent agent,
+		IEntity body,
+		float now,
+		vector wall,
+		vector spot,
+		bool have)
+	{
+		if (!agent || !body)
+			return false;
+
+		if (!WeaponBarrelObstructed(body))
+		{
+			m_mBarrelObstructAt.Remove(agent);
+			return false;
+		}
+
+		CharacterControllerComponent controller =
+			CharacterControllerComponent.Cast(
+				body.FindComponent(CharacterControllerComponent)
+			);
+		if (controller && controller.GetStance() != ECharacterStance.STAND)
+		{
+			SetContactStance(agent, ECharacterStance.STAND);
+			return false;
+		}
+
+		if (
+			m_mBarrelBackoffCool.Contains(agent) &&
+			now - m_mBarrelBackoffCool.Get(agent) < COVER_BARREL_BACKOFF_COOL_MS
+		)
+			return false;
+
+		if (!m_mBarrelObstructAt.Contains(agent))
+		{
+			m_mBarrelObstructAt.Set(agent, now);
+			return false;
+		}
+
+		if (now - m_mBarrelObstructAt.Get(agent) < COVER_BARREL_BACKOFF_MS)
+			return false;
+
+		int tries = 0;
+		if (m_mBarrelBackoffs.Contains(agent))
+			tries = m_mBarrelBackoffs.Get(agent);
+
+		if (tries >= COVER_BARREL_MAX_BACKOFFS)
+			return AbandonObstructedCover(agent, body, now, spot, have);
+
+		vector backSpot;
+		if (!PickBarrelBackoffSpot(body, wall, backSpot))
+		{
+			m_mBarrelBackoffCool.Set(agent, now);
+			if (tries > 0)
+				return AbandonObstructedCover(agent, body, now, spot, have);
+			return false;
+		}
+
+		tries = tries + 1;
+		m_mBarrelBackoffs.Set(agent, tries);
+		m_mContactCover.Set(agent, backSpot);
+		if (have)
+			m_mContactWall.Set(agent, wall);
+		m_mContactOrder.Set(agent, now);
+		m_BarrelBackoff.Insert(agent);
+		m_mBarrelObstructAt.Remove(agent);
+		KK_GarrisonHold.SetBarrelBackoff(body, true);
+
+		CancelAgent(agent);
+		StopAdvanceAgent(agent);
+		KK_GarrisonHold.SetCoverScramble(body, false);
+		KK_GarrisonHold.SetCoverShift(body, false);
+		KK_GarrisonHold.SetCoverApproach(body, false);
+		KK_GarrisonHold.SetCoverSnap(body, false);
+		KK_GarrisonHold.SetPinned(body, false);
+		KK_GarrisonHold.ReleaseEngageFeet(agent);
+		KK_GarrisonHold.LockSprintMove(body, false);
+		SetContactStance(agent, ECharacterStance.STAND);
+		ApplyWeaponForSpeed(agent, EMovementType.WALK);
+		if (!KK_GarrisonHold.EngageHoldWeapon(body))
+			SetWeapon(agent, true);
+		KK_AgentMove.SetWantedSpeed(agent, EMovementType.WALK);
+		KK_GarrisonHold.SnapToCover(
+			body,
+			backSpot,
+			CoverInterest(body),
+			FlatDistance(body.GetOrigin(), backSpot),
+			ECharacterStance.STAND
+		);
+		KK_GarrisonHold.PressPerceivedEnemy(agent);
+
+		if (SCR_BaseGameMode.KK_LogEnabled())
+		{
+			PrintFormat(
+				"KK: Attack %1 barrel blocked, backing off to %2",
+				SoldierName(agent),
+				backSpot
+			);
+		}
+
+		return true;
+	}
+
+	protected bool ContinueBarrelBackoff(
+		AIAgent agent,
+		IEntity body,
+		float now,
+		vector spot,
+		bool have)
+	{
+		if (!agent || !body || !m_BarrelBackoff.Contains(agent))
+			return false;
+
+		float gap = 999;
+		if (have)
+			gap = FlatDistance(body.GetOrigin(), spot);
+
+		bool ordered = m_mContactOrder.Contains(agent) && m_mContactOrder.Get(agent) >= 0;
+		bool settled =
+			ordered &&
+			now - m_mContactOrder.Get(agent) >= COVER_BACKOFF_SETTLE_MS &&
+			FlatSpeed(agent) <= COVER_SNAP_STOP;
+		bool arrived = (have && gap <= COVER_SNAP_REACH) || settled;
+		if (arrived)
+		{
+			ClearBarrelBackoffState(agent, false);
+			return false;
+		}
+
+		KK_GarrisonHold.SetCoverScramble(body, false);
+		KK_GarrisonHold.SetCoverShift(body, false);
+		KK_GarrisonHold.SetCoverApproach(body, true);
+		KK_GarrisonHold.SetPinned(body, false);
+		KK_GarrisonHold.ReleaseEngageFeet(agent);
+		KK_GarrisonHold.LockSprintMove(body, false);
+		KK_GarrisonHold.LeanToward(body, vector.Zero);
+		SetContactStance(agent, ECharacterStance.STAND);
+		ApplyWeaponForSpeed(agent, EMovementType.WALK);
+		if (!KK_GarrisonHold.EngageHoldWeapon(body))
+			SetWeapon(agent, true);
+		KK_AgentMove.SetWantedSpeed(agent, EMovementType.WALK);
+		if (have)
+		{
+			KK_GarrisonHold.SnapToCover(
+				body,
+				spot,
+				CoverInterest(body),
+				gap,
+				ECharacterStance.STAND
+			);
+		}
+		KK_GarrisonHold.PressPerceivedEnemy(agent);
+		return true;
+	}
+
+	// Backing off did not clear the barrel. Leave this spot and take another.
+	protected bool AbandonObstructedCover(
+		AIAgent agent,
+		IEntity body,
+		float now,
+		vector spot,
+		bool have)
+	{
+		ClearBarrelBackoffState(agent, true);
+		m_BarrelStand.RemoveItem(agent);
+		if (have)
+		{
+			RememberLeftCover(agent);
+			ReleaseCoverPost(agent);
+			m_mContactCover.Remove(agent);
+			m_mContactWall.Remove(agent);
+			m_mContactKind.Remove(agent);
+			m_mContactOrder.Remove(agent);
+			m_bSkipCover = true;
+			m_vSkipCover = spot;
+		}
+
+		vector newSpot;
+		vector newWall;
+		int newKind;
+		bool picked = PickContactCover(
+			body,
+			newSpot,
+			newWall,
+			newKind,
+			0,
+			0,
+			SeekCoverTowardPoint(),
+			0,
+			true
+		);
+		m_bSkipCover = false;
+		if (!picked)
+		{
+			m_mBarrelBackoffCool.Set(agent, now);
+			m_mCoverMissAt.Set(agent, now);
+			return false;
+		}
+
+		m_mContactCover.Set(agent, newSpot);
+		m_mContactWall.Set(agent, newWall);
+		m_mContactKind.Set(agent, newKind);
+		BindCoverPost(agent);
+		m_mContactOrder.Remove(agent);
+		KK_GarrisonHold.SetPinned(body, false);
+		KK_GarrisonHold.ReleaseEngageFeet(agent);
+
+		if (SCR_BaseGameMode.KK_LogEnabled())
+		{
+			PrintFormat(
+				"KK: Attack %1 barrel still blocked, leaving cover for %2",
+				SoldierName(agent),
+				newSpot
+			);
+		}
+
 		return true;
 	}
 
@@ -3887,6 +4454,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_mContactWall.Remove(agent);
 			m_mContactKind.Remove(agent);
 			m_mContactOrder.Remove(agent);
+			ClearBarrelBackoffState(agent);
+			bool wasSprinting = KK_GarrisonHold.IsBoundSprint(agent) || KK_GarrisonHold.IsCoverScramble(body);
+			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.SetCoverShift(body, false);
+			KK_GarrisonHold.SetCoverSnap(body, false);
+			KK_GarrisonHold.SetBoundSprint(agent, false);
 
 			vector slot = leadPos;
 			if (agent != lead)
@@ -3905,6 +4478,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 				if (KK_DoorAssist.Handle(agent, slot, door))
 				{
 					m_mDoors.Set(agent, door);
+					KK_AgentMove.SetWantedSpeed(agent, EMovementType.WALK);
+					if (wasSprinting && !KK_GarrisonHold.HealingNow(agent))
+						KK_GarrisonHold.RaiseAfterSprint(agent);
+					ApplyWeaponForSpeed(agent, EMovementType.WALK);
 					continue;
 				}
 
@@ -3915,7 +4492,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 				KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
 				if (EngagePlantHolds(agent))
 					continue;
-				ApplyWeaponForSpeed(agent, EMovementType.RUN);
 
 				bool due = !m_mRegroupAt.Contains(agent) ||
 					now - m_mRegroupAt.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
@@ -3937,19 +4513,34 @@ class KK_AttackActivity : SCR_AIActivityBase
 					)
 						continue;
 
-					ApplyWeaponForSpeed(agent, EMovementType.RUN);
 					m_mRegroupAt.Set(agent, now);
 				}
 
+				// Stand him before raising the rifle, since stance changes lower it.
 				FreeAdvanceFeet(agent);
+				if (wasSprinting && !KK_GarrisonHold.HealingNow(agent))
+					KK_GarrisonHold.RaiseAfterSprint(agent);
+				ApplyWeaponForSpeed(agent, EMovementType.RUN);
 				continue;
 			}
 
 			if (!m_mRegroupAt.Contains(agent) || m_mRegroupAt.Get(agent) >= 0)
 			{
+				KK_GarrisonHold.LockSprintMove(body, false);
 				KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
-				SetCrouch(agent, false);
+				if (!KK_GarrisonHold.HealingNow(agent))
+				{
+					SetContactStance(agent, ECharacterStance.STAND);
+					SetCrouch(agent, false);
+				}
 				m_mRegroupAt.Set(agent, -1);
+			}
+
+			if (!EngagePlantHolds(agent))
+			{
+				if (wasSprinting && !KK_GarrisonHold.HealingNow(agent))
+					KK_GarrisonHold.RaiseAfterSprint(agent);
+				ApplyWeaponForSpeed(agent, EMovementType.IDLE);
 			}
 		}
 
@@ -4299,6 +4890,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mContactWall.Remove(agent);
 		m_mContactKind.Remove(agent);
 		m_mContactOrder.Remove(agent);
+		ClearBarrelBackoffState(agent);
 		KK_GarrisonHold.LeanToward(agent, vector.Zero);
 		KK_AttackMover mover = MoverFor(agent);
 		mover.m_bHasGoal = false;
@@ -4507,6 +5099,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mShotSearchAt.Remove(agent);
 				m_CoverRotating.RemoveItem(agent);
 				m_BarrelStand.RemoveItem(agent);
+				ClearBarrelBackoffState(agent);
 				if (agent.GetControlledEntity())
 				{
 					KK_GarrisonHold.SetCoverScramble(agent.GetControlledEntity(), false);
@@ -4563,6 +5156,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_mContactOrder.Remove(agent);
 			KK_GarrisonHold.ClearEngageLaneBlock(agent);
 			m_BarrelStand.RemoveItem(agent);
+			ClearBarrelBackoffState(agent);
 			have = false;
 		}
 
@@ -4595,6 +5189,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactKind.Set(agent, kind);
 				BindCoverPost(agent);
 				m_BarrelStand.RemoveItem(agent);
+				ClearBarrelBackoffState(agent);
 				have = true;
 
 				if (SCR_BaseGameMode.KK_LogEnabled())
@@ -4644,6 +5239,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 				closeThreat ||
 				(!m_CoverRotating.Contains(agent) && ShotBeforeCover(agent, body, now))
 			);
+		if (ContinueBarrelBackoff(agent, body, now, spot, have))
+			return true;
+
 		bool shotLeave = have && FreshLandedShot(agent, body) &&
 			(planted || gap < COVER_SHOT_AWAY);
 		if ((planted && CoverLeaveDue(agent, body, now, kind)) || shotLeave)
@@ -4668,6 +5266,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactWall.Remove(agent);
 				m_mContactKind.Remove(agent);
 				m_mContactOrder.Remove(agent);
+				ClearBarrelBackoffState(agent);
 				m_bSkipCover = true;
 				m_vSkipCover = leftSpot;
 			}
@@ -4718,6 +5317,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				{
 					m_CoverRotating.Insert(agent);
 					m_BarrelStand.RemoveItem(agent);
+					ClearBarrelBackoffState(agent);
 				}
 			}
 		}
@@ -4754,13 +5354,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 			ApplyWeaponForSpeed(agent, EMovementType.IDLE);
 			if (have)
 			{
-				if (CrouchBarrelBlocked(agent, body))
+				if (CrouchBarrelBlocked(agent, body) || WeaponBarrelObstructed(body))
 					SetContactStance(agent, ECharacterStance.STAND);
 				else
 					SetContactStance(agent, ECharacterStance.CROUCH);
 				KK_GarrisonHold.LeanAlongWall(body, wall, CoverInterest(body));
 			}
-			else if (MustStandForShot(body))
+			else if (MustStandForShot(body) || WeaponBarrelObstructed(body))
 			{
 				SetContactStance(agent, ECharacterStance.STAND);
 				KK_GarrisonHold.LeanToward(body, vector.Zero);
@@ -4770,6 +5370,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 				SetContactStance(agent, ECharacterStance.PRONE);
 				KK_GarrisonHold.LeanToward(body, vector.Zero);
 			}
+
+			if (TryBarrelBackoffFromPlant(agent, body, now, wall, spot, have))
+				return true;
 
 			KK_GarrisonHold.PressPerceivedEnemy(agent);
 			return true;
@@ -4781,7 +5384,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		// He shoots where he stands. The cover sprint is a move that
 		// outranks attack, so it has to be cancelled or he runs through
 		// the man in front of him.
-		if (shootFirst)
+		if (shootFirst && !m_BarrelBackoff.Contains(agent))
 		{
 			KK_GarrisonHold.SetCoverScramble(body, false);
 			KK_GarrisonHold.SetCoverShift(body, false);
@@ -4856,6 +5459,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 					m_mContactKind.Remove(agent);
 					m_mContactOrder.Remove(agent);
 					m_CoverRotating.RemoveItem(agent);
+					ClearBarrelBackoffState(agent);
 
 					vector altSpot;
 					vector altWall;
@@ -5022,6 +5626,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 					m_mContactKind.Remove(agent);
 					m_mContactOrder.Remove(agent);
 					m_CoverRotating.RemoveItem(agent);
+					ClearBarrelBackoffState(agent);
 
 					vector newSpot;
 					vector newWall;
@@ -7719,6 +8324,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mShotSearchAt.Clear();
 		m_mReturnFireSince.Clear();
 		m_CoverRotating.Clear();
+		m_BarrelStand.Clear();
+		m_BarrelBackoff.Clear();
+		m_mBarrelObstructAt.Clear();
+		m_mBarrelBackoffs.Clear();
+		m_mBarrelBackoffCool.Clear();
 		m_mContactCover.Clear();
 		m_mLeftCover.Clear();
 		m_mLeftCoverAt.Clear();
@@ -7739,7 +8349,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 				continue;
 
 			foreach (AIAgent agent : pair.m_aAgents)
+			{
 				KK_GarrisonHold.SetRecalled(agent, false);
+				if (agent && agent.GetControlledEntity())
+					KK_GarrisonHold.SetBarrelBackoff(agent.GetControlledEntity(), false);
+			}
 
 			pair.m_bHasGoal = false;
 			pair.m_bRegroup = false;
@@ -7856,7 +8470,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.SetMoveFire(agent, false);
 			IEntity body = agent.GetControlledEntity();
 			if (body)
+			{
 				KK_GarrisonHold.SetPinned(body, false);
+				KK_GarrisonHold.SetBarrelBackoff(body, false);
+			}
 			SetCrouch(agent, false);
 			SetWeapon(agent, false);
 			CancelLook(agent);
@@ -7872,6 +8489,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mNearbyCover.Clear();
 		m_mNearbyCoverAt.Clear();
 		m_mNearbyCoverPos.Clear();
+		m_BarrelStand.Clear();
+		m_BarrelBackoff.Clear();
+		m_mBarrelObstructAt.Clear();
+		m_mBarrelBackoffs.Clear();
+		m_mBarrelBackoffCool.Clear();
 		KK_GarrisonHold.ReleaseOrderGroup(m_Group);
 	}
 
@@ -7902,6 +8524,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		if (controller.IsWeaponRaised() != raised)
 			controller.SetWeaponRaised(raised);
+
+		// IsWeaponRaised stays true in low ready. The step wants the rifle
+		// at high ready, and another raise is not what lifts that pose.
+		if (raised && controller.IsPartiallyLowered())
+			controller.SetPartialLower(false);
 	}
 
 	protected override void SendCancelMessagesToAllAgents()
