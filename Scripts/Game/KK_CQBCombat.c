@@ -5862,8 +5862,10 @@ class KK_GarrisonHold
 			return;
 		}
 
-		if (!s_ContactPlant.Contains(body))
-			SetEngageStop(body, false);
+		// No visible close enemy and no active hold: release any contact plant
+		// so a remembered target behind a wall cannot lock his feet forever.
+		s_ContactPlant.RemoveItem(body);
+		SetEngageStop(body, false);
 
 		// A step that wants him moving owns the body until that plant.
 		// Writing the enemy look here lasts the whole contact, and the
@@ -6451,6 +6453,7 @@ class KK_GarrisonHold
 		bool had = s_EngageEpisode.Contains(body);
 		s_EngageEpisode.RemoveItem(body);
 		s_LaneBlockedAt.Remove(body);
+		s_ContactPlant.RemoveItem(body);
 		// After the episode is gone, a man who still needs a bandage
 		// counts as healing, and this stop must not give him his speed back.
 		SetEngageStop(body, false);
@@ -6521,7 +6524,10 @@ class KK_GarrisonHold
 		perception.GetTargetsList(s_EngageScan, category);
 		foreach (BaseTarget candidate : s_EngageScan)
 		{
-			if (!ContactCurrent(combat, candidate, window, true))
+			if (!candidate)
+				continue;
+
+			if (!combat.IsTargetVisible(candidate) && candidate.GetExposure() <= 0)
 				continue;
 
 			IEntity who = candidate.GetTargetEntity();
