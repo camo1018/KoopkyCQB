@@ -4425,8 +4425,13 @@ class KK_GarrisonHold
 	// onto any step that still has a target, after this was set.
 	protected static ref map<IEntity, EMovementType> s_OrderedSpeed = new map<IEntity, EMovementType>();
 
-	// No usable item. He is not held in the heal pose until this time.
+	// No usable item, or heal start failed repeatedly. He is not held in
+	// the heal pose until this time.
 	protected static ref map<IEntity, float> s_HealEmptyUntil = new map<IEntity, float>();
+
+	protected static ref map<IEntity, int> s_HealFailCount = new map<IEntity, int>();
+
+	protected static ref map<IEntity, float> s_HealWaitSince = new map<IEntity, float>();
 
 	protected static ref array<IEntity> s_HealItems = new array<IEntity>();
 
@@ -4619,6 +4624,17 @@ class KK_GarrisonHold
 		return true;
 	}
 
+	protected static void BackOffHeal(IEntity body, float now, float durationMs)
+	{
+		s_HealFailCount.Remove(body);
+		s_HealWaitSince.Remove(body);
+		ReleaseHealHold(body);
+		s_HealEmptyUntil.Set(body, now + durationMs);
+		s_NextHealAt.Set(body, now + durationMs);
+		if (OnClearOrder(body))
+			CloseClearHeal(body);
+	}
+
 	static void TickCustomHeal(IEntity soldier)
 	{
 		if (!Replication.IsServer())
@@ -4638,6 +4654,8 @@ class KK_GarrisonHold
 		// not on a clear, garrison, or attack.
 		if (!CustomHealAllowed(body))
 		{
+			s_HealFailCount.Remove(body);
+			s_HealWaitSince.Remove(body);
 			ReleaseHealHold(body);
 			return;
 		}
@@ -4655,11 +4673,7 @@ class KK_GarrisonHold
 		{
 			// Nothing he is carrying can treat this. Holding the pose
 			// will not grow a bandage.
-			ReleaseHealHold(body);
-			s_HealEmptyUntil.Set(body, now + 2000);
-			s_NextHealAt.Set(body, now + 2000);
-			if (OnClearOrder(body))
-				CloseClearHeal(body);
+			BackOffHeal(body, now, 2000);
 			return;
 		}
 
@@ -4676,6 +4690,15 @@ class KK_GarrisonHold
 			controller.IsUsingItem()
 		)
 		{
+			if (!s_HealWaitSince.Contains(body))
+				s_HealWaitSince.Set(body, now);
+
+			if (now - s_HealWaitSince.Get(body) > 3000)
+			{
+				BackOffHeal(body, now, 5000);
+				return;
+			}
+
 			if (controller.IsWeaponADS())
 				controller.SetWeaponADS(false);
 			if (controller.IsSprinting())
@@ -4686,11 +4709,23 @@ class KK_GarrisonHold
 			return;
 		}
 
+		s_HealWaitSince.Remove(body);
 		HoldForHeal(body);
 
 		s_HealEmptyUntil.Remove(body);
 		if (!StartMedicalGesture(body, item))
 		{
+			int fails = 1;
+			if (s_HealFailCount.Contains(body))
+				fails = s_HealFailCount.Get(body) + 1;
+
+			if (fails >= 3)
+			{
+				BackOffHeal(body, now, 5000);
+				return;
+			}
+
+			s_HealFailCount.Set(body, fails);
 			ReleaseHealHold(body);
 			s_NextHealAt.Set(body, now + 400);
 			return;
@@ -4719,6 +4754,7 @@ class KK_GarrisonHold
 		if (controller.IsUsingItem())
 		{
 			s_HealGestureSeen.Insert(body);
+			s_HealFailCount.Remove(body);
 			return;
 		}
 
@@ -4730,9 +4766,25 @@ class KK_GarrisonHold
 		if (!s_HealGestureSeen.Contains(body) && now - started < 800)
 			return;
 
+		bool seen = s_HealGestureSeen.Contains(body);
 		s_HealGestureItem.Remove(body);
 		s_HealGestureAt.Remove(body);
 		s_HealGestureSeen.RemoveItem(body);
+
+		if (!seen)
+		{
+			int fails = 1;
+			if (s_HealFailCount.Contains(body))
+				fails = s_HealFailCount.Get(body) + 1;
+
+			if (fails >= 3)
+			{
+				BackOffHeal(body, now, 5000);
+				return;
+			}
+
+			s_HealFailCount.Set(body, fails);
+		}
 
 		// A short gap so the next item does not cut the recover.
 		s_NextHealAt.Set(body, now + 400);
