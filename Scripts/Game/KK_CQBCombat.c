@@ -4624,11 +4624,18 @@ class KK_GarrisonHold
 		if (!NeedsMedical(body))
 			return false;
 
-		// Attack heals on its own clock. A wounded soldier moves into cover
-		// away from the threat first, then bandages there. Only counts as
-		// healing if he actually has a usable item (or is already mid-gesture).
+		// Attack heals only when already mid-gesture, in cover from the threat,
+		// or out of combat—and only if he has a usable medical item.
 		if (IsAttackSearch(body))
-			return s_HealGestureItem.Contains(body) || FindMedicalItem(body) != null;
+		{
+			if (s_HealGestureItem.Contains(body))
+				return true;
+
+			if (!InCoverFromThreat(body))
+				return false;
+
+			return FindMedicalItem(body) != null;
+		}
 
 		if (!OrderOwnsBehavior(body))
 			return false;
@@ -4678,7 +4685,7 @@ class KK_GarrisonHold
 
 		RememberPressure(body);
 		if (!s_PressureAt.Contains(body))
-			return true;
+			return !AttackContactOpen(body);
 
 		vector origin = body.GetOrigin();
 		vector threat = s_PressureAt.Get(body);
@@ -4713,9 +4720,9 @@ class KK_GarrisonHold
 				return false;
 			}
 
-			if (!AttackReloadCover(body, goal))
+			if (!AttackReloadCover(body, goal, true))
 			{
-				// Exposed in combat with no cover found: do not heal in the open.
+				// Exposed in combat with no real cover found: do not heal in the open.
 				BackOffHeal(body, now, 3000);
 				return true;
 			}
@@ -4738,9 +4745,9 @@ class KK_GarrisonHold
 			s_AttackHealAt.Remove(body);
 			s_AttackHealCoverSince.Remove(body);
 
-			if (!arrived && AttackContactOpen(body) && !InCoverFromThreat(body))
+			if (!InCoverFromThreat(body))
 			{
-				// Timed out while still exposed in combat: do not heal in the open.
+				// Still exposed to threat (timed out or spot isn't concealed): do not heal in the open.
 				BackOffHeal(body, now, 3000);
 				return true;
 			}
@@ -7353,7 +7360,7 @@ class KK_GarrisonHold
 	// blocked. Samples stay in the rear arc so a wall ahead of him is not
 	// a reload goal. A close hit in one direction is skipped. It does not
 	// cancel the rest of the search. With no threat, the nearest wall.
-	protected static bool AttackReloadCover(IEntity body, out vector goal)
+	protected static bool AttackReloadCover(IEntity body, out vector goal, bool requireHidden = false)
 	{
 		goal = vector.Zero;
 		if (!body || !GetGame())
@@ -7431,6 +7438,9 @@ class KK_GarrisonHold
 
 		if (foundHidden)
 			return true;
+
+		if (requireHidden)
+			return false;
 
 		// Nothing hides him. Still leave the open ground toward the threat.
 		if (foundOpen)
