@@ -1250,6 +1250,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (mover.m_sFeet == "")
 				mover.m_sFeet = "step is current";
 			KK_AgentMove.SetWantedSpeed(agent, speed);
+			if (EngagePlantHolds(agent))
+			{
+				HoldEngageMove(agent, mover, now);
+				return;
+			}
 			ApplyWeaponForSpeed(agent, speed);
 			if (speed == EMovementType.RUN || speed == EMovementType.WALK)
 				FreeAdvanceFeet(agent);
@@ -1391,15 +1396,23 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (speed == EMovementType.SPRINT)
 			KK_GarrisonHold.ReleaseCombatAim(agent);
 
-		KK_AgentMove.Issue(
-			this,
-			m_Group,
-			agent,
-			goal,
-			m_mSoloHandlers,
-			priority,
-			speed
-		);
+		if (
+			!KK_AgentMove.Issue(
+				this,
+				m_Group,
+				agent,
+				goal,
+				m_mSoloHandlers,
+				priority,
+				speed
+			) ||
+			EngagePlantHolds(agent)
+		)
+		{
+			if (EngagePlantHolds(agent))
+				HoldEngageMove(agent, mover, now);
+			return;
+		}
 		SetCrouch(agent, false);
 		ApplyWeaponForSpeed(agent, speed);
 		// A sprint already locks the combat steer. A jog does not, and the
@@ -2551,15 +2564,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (speed == EMovementType.SPRINT)
 				KK_GarrisonHold.ReleaseCombatAim(agent);
 
-			KK_AgentMove.Issue(
-				this,
-				m_Group,
-				agent,
-				goal,
-				m_mSoloHandlers,
-				priority,
-				speed
-			);
+			if (
+				!KK_AgentMove.Issue(
+					this,
+					m_Group,
+					agent,
+					goal,
+					m_mSoloHandlers,
+					priority,
+					speed
+				) ||
+				EngagePlantHolds(agent)
+			)
+				continue;
+
 			SetCrouch(agent, false);
 			ApplyWeaponForSpeed(agent, speed);
 			if (speed == EMovementType.SPRINT)
@@ -2580,6 +2598,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 				continue;
 
 			KK_AgentMove.SetWantedSpeed(agent, speed);
+			if (EngagePlantHolds(agent))
+				continue;
+
 			ApplyWeaponForSpeed(agent, speed);
 		}
 	}
@@ -3458,21 +3479,29 @@ class KK_AttackActivity : SCR_AIActivityBase
 				// attack kept the body, so he stood or crept. Reassert
 				// the jog every pass, not only when the order is reissued.
 				KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
+				if (EngagePlantHolds(agent))
+					continue;
+
 				bool due = !m_mRegroupAt.Contains(agent) ||
 					now - m_mRegroupAt.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
 				if (due)
 				{
 					KK_GarrisonHold.LeanToward(agent, vector.Zero);
 					SetCrouch(agent, false);
-					KK_AgentMove.Issue(
-						this,
-						m_Group,
-						agent,
-						slot,
-						m_mSoloHandlers,
-						KK_AgentMove.EnterBuildingPriorityLevel(),
-						EMovementType.RUN
-					);
+					if (
+						!KK_AgentMove.Issue(
+							this,
+							m_Group,
+							agent,
+							slot,
+							m_mSoloHandlers,
+							KK_AgentMove.EnterBuildingPriorityLevel(),
+							EMovementType.RUN
+						) ||
+						EngagePlantHolds(agent)
+					)
+						continue;
+
 					ApplyWeaponForSpeed(agent, EMovementType.RUN);
 					m_mRegroupAt.Set(agent, now);
 				}
