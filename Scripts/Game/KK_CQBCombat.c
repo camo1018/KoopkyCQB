@@ -8688,6 +8688,30 @@ class KK_GarrisonHold
 		return true;
 	}
 
+	// Velocity-only facing for cover sprints. Never guesses a straight line
+	// to cover (which may be behind a wall), and kicks in as soon as
+	// navigation starts stepping so the body turns into the real path.
+	static bool SprintVelocityFacing(IEntity soldier, out vector look)
+	{
+		look = vector.Zero;
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		Physics physics = body.GetPhysics();
+		if (!physics)
+			return false;
+
+		vector flat = physics.GetVelocity();
+		flat[1] = 0;
+		if (flat.Length() <= 0.35)
+			return false;
+
+		flat.Normalize();
+		look = body.GetOrigin() + Vector(0, 1.6, 0) + (flat * 12);
+		return true;
+	}
+
 	// Where the sprint should look. A moving body faces its travel, so a
 	// bend in the path does not leave him aimed at the man he left.
 	// Before he is moving, the stored lane is the cover spot.
@@ -15642,6 +15666,25 @@ modded class SCR_AILookAction
 
 		if (SprintingToCover())
 		{
+			vector sprintLook;
+			if (
+				m_Utility &&
+				(
+					KK_GarrisonHold.SprintVelocityFacing(m_Utility.m_OwnerEntity, sprintLook) ||
+					KK_GarrisonHold.SprintVelocityFacing(m_Utility.GetOwner(), sprintLook)
+				)
+			)
+			{
+				outCanLook = true;
+				outLookPos = sprintLook;
+				m_vPosition = sprintLook;
+				outLookDuration = 0.5;
+				outCancelLook = false;
+				outRestartLook = false;
+				m_bRestartLook = false;
+				return;
+			}
+
 			outCanLook = false;
 			outCancelLook = true;
 			outRestartLook = false;
