@@ -495,13 +495,22 @@ class KK_AttackActivity : SCR_AIActivityBase
 				vector goal;
 				vector reloadGoal;
 				bool reloadCover = KK_GarrisonHold.AttackReloadGoal(agent.GetControlledEntity(), reloadGoal);
-				thought.m_bCover = reloadCover || m_mContactCover.Contains(agent);
+				vector healGoal;
+				bool healCover = KK_GarrisonHold.AttackHealGoal(agent.GetControlledEntity(), healGoal);
+				thought.m_bCover = reloadCover || healCover || m_mContactCover.Contains(agent);
 				thought.m_bHasGoal = WantedGoal(agent, pair, goal);
+				if (healCover)
+				{
+					thought.m_bHasGoal = true;
+					goal = healGoal;
+				}
 				thought.m_vGoal = goal;
 				if (thought.m_bHasGoal)
 				{
 					string kind = "step";
-					if (reloadCover)
+					if (healCover)
+						kind = "heal cover";
+					else if (reloadCover)
 						kind = "reload cover";
 					else if (thought.m_bCover)
 						kind = "cover";
@@ -4149,6 +4158,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	{
 		IEntity body = agent.GetControlledEntity();
 		if (!body)
+			return true;
+
+		if (KK_GarrisonHold.HealingNow(agent))
 			return true;
 
 		// A dry gun cannot take the shoot-first plant. That plant cancels
