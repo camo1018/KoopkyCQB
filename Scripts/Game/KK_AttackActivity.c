@@ -4556,18 +4556,20 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float gap = 999;
 		if (have)
 			gap = FlatDistance(body.GetOrigin(), spot);
-		bool held = have &&
-			gap <= CoverStick() &&
+		bool withinStick = have && gap <= CoverStick();
+		bool clearToSpot = withinStick &&
+			!KK_AgentMove.CrossingObstacle(agent) &&
+			!ObstacleBetweenCover(body, spot);
+		bool held = clearToSpot &&
 			m_mContactOrder.Contains(agent) &&
 			m_mContactOrder.Get(agent) < 0;
-		bool stoppedAtCover = have &&
+		bool stoppedAtCover = clearToSpot &&
 			!held &&
-			gap <= CoverStick() &&
 			m_mContactOrder.Contains(agent) &&
 			m_mContactOrder.Get(agent) >= 0 &&
 			now - m_mContactOrder.Get(agent) >= COVER_SNAP_SETTLE_MS &&
 			(FlatSpeed(agent) <= COVER_SNAP_STOP || KK_GarrisonHold.CoverSnapDone(body));
-		bool planted = !have || gap <= COVER_SNAP_REACH || held || stoppedAtCover;
+		bool planted = !have || (gap <= COVER_SNAP_REACH && !KK_AgentMove.CrossingObstacle(agent)) || held || stoppedAtCover;
 		// In the open, cover outranks the attack unless he still owes a
 		// short burst or the enemy is on top of him. A rotate already
 		// chosen is not that choice again. At the spot, the attack can
@@ -4736,9 +4738,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return true;
 		}
 
-		// Close to the cover spot, drop out of the sprint and hand the final
-		// step to a tactical combat move so he settles onto the exact spot.
-		bool nearCover = have && gap <= CoverStick();
+		// Close to the cover spot with no fence/wall still in the way: drop out
+		// of the sprint and hand the final step to a tactical combat move so he
+		// settles onto the exact spot.
+		bool nearCover = clearToSpot;
 		bool wasScramble = KK_GarrisonHold.IsCoverScramble(body);
 		bool wasShift = KK_GarrisonHold.IsCoverShift(body);
 		EMovementType coverMoveSpeed = EMovementType.SPRINT;
@@ -4901,7 +4904,32 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mCoverDetourAt.Remove(agent);
 			}
 
-			if (threatInPath)
+			bool startingMove =
+				have &&
+				!MoveBehaviorActive(agent) &&
+				travelSpeed <= 0.8 &&
+				!KK_AgentMove.CrossingObstacle(agent);
+
+			if (startingMove)
+			{
+				KK_GarrisonHold.SetCoverScramble(body, false);
+				KK_GarrisonHold.SetCoverShift(body, threatInPath);
+				KK_GarrisonHold.SetCoverSnap(body, false);
+				KK_GarrisonHold.ClearSprintLook(body);
+				KK_GarrisonHold.LockSprintMove(body, false);
+				KK_GarrisonHold.ReleaseEngageFeet(agent);
+				KK_GarrisonHold.SetPinned(body, false);
+				KK_GarrisonHold.SetCoverApproach(body, true);
+				SetContactStance(agent, ECharacterStance.STAND);
+				ApplyWeaponForSpeed(agent, EMovementType.RUN);
+				if (!KK_GarrisonHold.EngageHoldWeapon(body))
+					SetWeapon(agent, true);
+				KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
+				KK_GarrisonHold.NudgeTowardCover(body, spot, CoverInterest(body));
+				if (threatInPath)
+					KK_GarrisonHold.PressPerceivedEnemy(agent);
+			}
+			else if (threatInPath)
 			{
 				coverMoveSpeed = EMovementType.RUN;
 
@@ -5923,6 +5951,38 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return -1;
 
 		return distance;
+	}
+
+	// True when a solid obstacle (fence, wall, barrier) sits between the soldier
+	// and his cover spot, so he must stay standing on MoveIndividually to vault
+	// or route around it instead of crouching into SnapToCover on the wrong side.
+	protected bool ObstacleBetweenCover(IEntity body, vector spot)
+	{
+		if (!body)
+			return false;
+
+		vector origin = body.GetOrigin();
+		vector delta = spot - origin;
+		delta[1] = 0;
+		float dist = delta.Length();
+		if (dist <= 0.35)
+			return false;
+
+		delta.Normalize();
+		float reach = dist - 0.4;
+		if (reach <= 0.15)
+			return false;
+
+		IEntity hit;
+		float hitDist = RayCoverSegment(origin + Vector(0, 0.65, 0) + (delta * 0.25), delta, reach, hit);
+		if (hitDist < 0)
+			return false;
+
+		string material = m_CoverTrace.TraceMaterial;
+		if (CoverNameIsFoliage(hit, material) || CoverNameIsRoad(hit, material))
+			return false;
+
+		return true;
 	}
 
 	protected float RayCoverSegment(vector start, vector direction, float reach, out IEntity hitEnt)

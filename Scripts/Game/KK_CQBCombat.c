@@ -14647,6 +14647,72 @@ class KK_GarrisonHold
 		return true;
 	}
 
+	// Short tactical RUN nudge toward cover while MoveIndividually is still
+	// spinning up, keeping the rifle raised so the soldier starts moving
+	// out of danger immediately instead of hesitating.
+	static bool NudgeTowardCover(IEntity soldier, vector spot, vector aimPos)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		SCR_AIUtilityComponent utility = UtilityOf(body);
+		if (!utility || !utility.m_CombatMoveState)
+			return false;
+
+		vector origin = body.GetOrigin();
+		vector delta = spot - origin;
+		delta[1] = 0;
+		float dist = delta.Length();
+		if (dist <= 0.5)
+			return false;
+
+		vector stepPos = spot;
+		if (dist > 4.0)
+		{
+			delta.Normalize();
+			stepPos = origin + (delta * 4.0);
+			stepPos[1] = spot[1];
+		}
+
+		SCR_AICombatMoveState state = utility.m_CombatMoveState;
+		SCR_AICombatMoveRequest_Move current =
+			SCR_AICombatMoveRequest_Move.Cast(state.GetRequest());
+
+		if (
+			current &&
+			current.m_eState == SCR_EAICombatMoveRequestState.EXECUTING &&
+			current.m_eDirection == SCR_EAICombatMoveDirection.CUSTOM_POS &&
+			!current.m_bTryFindCover &&
+			vector.Distance(current.m_vMovePos, stepPos) < 1.5
+		)
+		{
+			return true;
+		}
+
+		SCR_AICombatMoveRequest_Move request =
+			new SCR_AICombatMoveRequest_Move();
+
+		request.m_eReason = SCR_EAICombatMoveReason.STANDARD;
+		request.m_eUnitType = SCR_EAICombatMoveUnitType.CHARACTER;
+		request.m_vMovePos = stepPos;
+		request.m_vTargetPos = aimPos;
+		request.m_eDirection = SCR_EAICombatMoveDirection.CUSTOM_POS;
+		request.m_bTryFindCover = false;
+		request.m_bFailIfNoCover = false;
+		request.m_eStanceMoving = ECharacterStance.STAND;
+		request.m_eStanceEnd = ECharacterStance.STAND;
+		request.m_eMovementType = EMovementType.RUN;
+		bool hasAim = aimPos != vector.Zero;
+		request.m_bAimAtTarget = hasAim;
+		request.m_bAimAtTargetEnd = hasAim;
+		request.m_fMoveDuration_s = 1.0;
+		request.m_vAvoidStraightPathDir = vector.Zero;
+
+		state.ApplyNewRequest(request);
+		return true;
+	}
+
 	static bool CoverSnapDone(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
