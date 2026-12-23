@@ -4767,7 +4767,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 		else
 		{
-			coverMoveSpeed = DynamicAttackSpeed(agent, EMovementType.SPRINT, spot, now);
+			if (wasScramble)
+				coverMoveSpeed = EMovementType.SPRINT;
+			else
+				coverMoveSpeed = DynamicAttackSpeed(agent, EMovementType.SPRINT, spot, now);
 			IEntity pathEnemy;
 			vector pathAim;
 			float travelSpeed;
@@ -4906,6 +4909,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			bool startingMove =
 				have &&
+				!wasScramble &&
 				!MoveBehaviorActive(agent) &&
 				travelSpeed <= 0.8 &&
 				!KK_AgentMove.CrossingObstacle(agent);
@@ -4994,9 +4998,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		bool modeFlipped =
 			wasScramble != KK_GarrisonHold.IsCoverScramble(body) ||
 			wasShift != KK_GarrisonHold.IsCoverShift(body);
+		bool stalledOrIdle = !MoveBehaviorActive(agent) || FlatSpeed(agent) <= 0.25;
 		bool due = !ordered ||
 			modeFlipped ||
-			now - m_mContactOrder.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
+			(stalledOrIdle && now - m_mContactOrder.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS);
 		if (!due)
 			return true;
 
