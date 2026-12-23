@@ -5156,7 +5156,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 				int postIndex;
 				if (building)
 				{
-					if (FindCoverPost(building, origin, threat, postSpot, postFace, postIndex))
+					bool inside = KK_GarrisonHold.PositionInside(building, origin);
+					if ((inside || distance <= 12) && FindCoverPost(building, origin, threat, inside, postSpot, postFace, postIndex))
 					{
 						candidate = postSpot;
 						face = postFace;
@@ -5166,7 +5167,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 					}
 					else
 					{
-						// No interior post facing the threat; still allow exterior wall/corner cover.
+						// No safe/nearby interior post; still allow exterior wall/corner cover.
 						kind = 2;
 					}
 				}
@@ -5284,15 +5285,32 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (tier < bestTier)
 				continue;
 
-			if (tier == bestTier && kind < bestKind)
-				continue;
+			// Solid cover (kind >= 2) always beats soft cover (kind < 2) in the same tier.
+			// Between exterior solid (kind == 2) and interior post (kind == 3), compare by
+			// effective distance (4m bonus for interior) so a distant building doesn't beat
+			// a solid wall right next to the soldier.
+			float effectiveRun = run;
+			if (kind >= 3)
+				effectiveRun = Math.Max(run - 4.0, 0);
 
-			if (tier == bestTier && kind == bestKind && best >= 0 && run >= best)
-				continue;
+			if (tier == bestTier)
+			{
+				bool candSolid = kind >= 2;
+				bool bestSolid = bestKind >= 2;
+				if (candSolid != bestSolid)
+				{
+					if (!candSolid)
+						continue;
+				}
+				else if (best >= 0 && effectiveRun >= best)
+				{
+					continue;
+				}
+			}
 
 			bestTier = tier;
 			bestKind = kind;
-			best = run;
+			best = effectiveRun;
 			bestDir = face;
 			spot = candidate;
 			found = true;
@@ -5600,6 +5618,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		BaseBuilding building,
 		vector origin,
 		vector threat,
+		bool inside,
 		out vector spot,
 		out vector face,
 		out int postIndex)
@@ -5615,6 +5634,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!targets)
 			return false;
 
+		// From outside, don't enter a building if its exterior doors are far away
+		// or force running toward the threat to get inside.
+		if (!inside && !HasSafeEntryDoor(building, targets, origin, threat))
+			return false;
+
 		bool authored = PlanUsesAuthoredPosts(plan);
 		bool found = false;
 		float best = 0;
@@ -5624,6 +5648,18 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_InteriorTarget target = targets[i];
 			if (!target)
 				continue;
+
+			// Outside: same floor only. Inside: within 2 floors up or down.
+			float dy = target.m_vPosition[1] - origin[1];
+			if (inside)
+			{
+				if (Math.AbsFloat(dy) > 7.0)
+					continue;
+			}
+			else if (Math.AbsFloat(dy) > 2.2)
+			{
+				continue;
+			}
 
 			if (PostHeld(building, i))
 				continue;
@@ -5676,6 +5712,54 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		return found;
+	}
+
+	// Checks whether the building has an exterior door near the soldier that
+	// does not require running toward the threat to enter. If the plan has no
+	// exterior doors recorded (e.g. open shed or authored-window-only), allow it.
+	protected bool HasSafeEntryDoor(
+		BaseBuilding building,
+		notnull array<ref KK_InteriorTarget> targets,
+		vector origin,
+		vector threat)
+	{
+		vector toThreat = threat - origin;
+		toThreat[1] = 0;
+		bool hasThreat = toThreat.Length() > 0.5;
+		if (hasThreat)
+			toThreat.Normalize();
+
+		bool anyExteriorDoor = false;
+		foreach (KK_InteriorTarget target : targets)
+		{
+			if (!target || target.m_eOpening != KK_EInteriorOpening.DOOR)
+				continue;
+
+			if (Math.AbsFloat(target.m_vPosition[1] - origin[1]) > 2.2)
+				continue;
+
+			if (target.m_iAuthoredId < 0 && !DoorLeavesBuilding(target.m_vPosition, target.m_vFacing, building))
+				continue;
+
+			anyExteriorDoor = true;
+			float doorDist = FlatDistance(origin, target.m_vPosition);
+			if (doorDist > 10)
+				continue;
+
+			if (doorDist <= 3.5 || !hasThreat)
+				return true;
+
+			vector toDoor = target.m_vPosition - origin;
+			toDoor[1] = 0;
+			if (toDoor.Length() <= 0.1)
+				return true;
+
+			toDoor.Normalize();
+			if (vector.Dot(toDoor, toThreat) <= 0.35)
+				return true;
+		}
+
+		return !anyExteriorDoor;
 	}
 
 	protected bool PostHeld(BaseBuilding building, int postIndex)
