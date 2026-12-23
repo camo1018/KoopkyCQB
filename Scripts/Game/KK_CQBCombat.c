@@ -2887,6 +2887,9 @@ class KK_GarrisonHold
 		if (controller && controller.IsReloading())
 			return false;
 
+		if (!FullerMagazine(body))
+			return false;
+
 		if (s_SprintNode.Contains(body))
 			return true;
 
@@ -2902,6 +2905,9 @@ class KK_GarrisonHold
 			return false;
 
 		if (IsQuietReload(body) || IsEmptyReload(body))
+			return false;
+
+		if (!FullerMagazine(body))
 			return false;
 
 		CharacterControllerComponent controller = Controller(body);
@@ -5765,6 +5771,8 @@ class KK_GarrisonHold
 				EndEngageEpisode(body, false);
 			}
 
+			s_AttackReloadGoal.Remove(body);
+			s_AttackReloadAt.Remove(body);
 			SetEngageStop(body, false);
 			ReleasePerceivedEnemy(body);
 			return;
@@ -5893,9 +5901,16 @@ class KK_GarrisonHold
 			return;
 		}
 
+		if (IsCoverShift(body))
+		{
+			SetEngageStop(body, false);
+			HoldEngageShot(body, enemy, aim);
+			return;
+		}
+
 		if (EngageHoldActive(body, now))
 		{
-			SetEngageStop(body, !IsCoverShift(body) && !IsCoverScramble(body));
+			SetEngageStop(body, !IsCoverShift(body) && !IsCoverScramble(body) && !IsCoverApproach(body));
 			HoldEngageShot(body, enemy, aim);
 			return;
 		}
@@ -5905,7 +5920,7 @@ class KK_GarrisonHold
 		if (EngagePeriodicDue(body, now))
 		{
 			BeginEngageHold(body, now, EngageRepeatMs());
-			SetEngageStop(body, !IsCoverShift(body) && !IsCoverScramble(body));
+			SetEngageStop(body, !IsCoverShift(body) && !IsCoverScramble(body) && !IsCoverApproach(body));
 			HoldEngageShot(body, enemy, aim);
 			return;
 		}
@@ -6556,6 +6571,94 @@ class KK_GarrisonHold
 		return found;
 	}
 
+	// Any living enemy he can see right now inside maxRange and within the
+	// forward movement cone (dot >= minDot) around moveDir.
+	static bool SpottedInForwardCone(
+		IEntity soldier,
+		vector moveDir,
+		float minDot,
+		float maxRange,
+		out IEntity enemy,
+		out vector aim)
+	{
+		enemy = null;
+		aim = vector.Zero;
+
+		IEntity body = CharacterBody(soldier);
+		if (!body || !IsAttackSearch(body) || maxRange <= 0)
+			return false;
+
+		moveDir[1] = 0;
+		if (moveDir.Length() <= 0.1)
+			return false;
+		moveDir.Normalize();
+
+		PerceptionComponent perception = PerceptionComponent.Cast(
+			body.FindComponent(PerceptionComponent)
+		);
+		SCR_AICombatComponent combat = SCR_AICombatComponent.Cast(
+			body.FindComponent(SCR_AICombatComponent)
+		);
+		if (!perception || !combat)
+			return false;
+
+		float best = maxRange + 1;
+		bool found = false;
+		if (CloserConeSpot(body, perception, combat, ETargetCategory.ENEMY, moveDir, minDot, maxRange, best, enemy, aim))
+			found = true;
+		if (CloserConeSpot(body, perception, combat, ETargetCategory.DETECTED, moveDir, minDot, maxRange, best, enemy, aim))
+			found = true;
+
+		return found;
+	}
+
+	protected static bool CloserConeSpot(
+		IEntity body,
+		PerceptionComponent perception,
+		SCR_AICombatComponent combat,
+		ETargetCategory category,
+		vector moveDir,
+		float minDot,
+		float maxRange,
+		out float best,
+		out IEntity enemy,
+		out vector aim)
+	{
+		bool closer = false;
+		s_EngageScan.Clear();
+		perception.GetTargetsList(s_EngageScan, category);
+		foreach (BaseTarget candidate : s_EngageScan)
+		{
+			if (!candidate)
+				continue;
+
+			if (!combat.IsTargetVisible(candidate) && candidate.GetExposure() <= 0)
+				continue;
+
+			IEntity who = candidate.GetTargetEntity();
+			if (!IsFightable(who))
+				continue;
+
+			vector delta = who.GetOrigin() - body.GetOrigin();
+			delta[1] = 0;
+			float distance = delta.Length();
+			if (distance <= 0.05 || distance > maxRange || distance >= best)
+				continue;
+
+			if (vector.Dot(delta / distance, moveDir) < minDot)
+				continue;
+
+			best = distance;
+			enemy = who;
+			aim = EngageAim(candidate);
+			if (aim == vector.Zero)
+				aim = who.GetOrigin() + Vector(0, 1.2, 0);
+			closer = true;
+		}
+
+		return closer;
+	}
+
 	protected static bool CloserCloseSpot(
 		IEntity body,
 		PerceptionComponent perception,
@@ -7087,6 +7190,24 @@ class KK_GarrisonHold
 			s_EmptyReload.Insert(body);
 	}
 
+	// True while the current gun is mid-reload or has a spare magazine
+	// that can feed it. A dry gun with nothing left to load does not run
+	// to cover for a reload that cannot start.
+	protected static bool CanAttackReload(IEntity body)
+	{
+		if (!body)
+			return false;
+
+		if (IsEmptyReload(body))
+			return true;
+
+		CharacterControllerComponent controller = Controller(body);
+		if (controller && controller.IsReloading())
+			return true;
+
+		return FullerMagazine(body) != null;
+	}
+
 	// The magazine change has already started. Run to cover farther from
 	// the threat. Finishing the reload in the open, or on the way toward
 	// the gunfire, is what this move replaces.
@@ -7095,7 +7216,7 @@ class KK_GarrisonHold
 		if (!body || !IsAttackSearch(body) || !ReloadCoverEnabled())
 			return;
 
-		if (!CannotShoot(body))
+		if (!CannotShoot(body) || !CanAttackReload(body))
 		{
 			s_AttackReloadGoal.Remove(body);
 			s_AttackReloadAt.Remove(body);
@@ -7117,8 +7238,11 @@ class KK_GarrisonHold
 
 		vector flat = goal - body.GetOrigin();
 		flat[1] = 0;
-		if (flat.Length() < 1.5)
+		if (flat.Length() < 1.0)
+		{
+			DuckForReload(body);
 			return;
+		}
 
 		// The contact plant cancels the move and locks the feet. A repeat
 		// of the same goal still has to go out, or he stands through the reload.
@@ -7175,17 +7299,36 @@ class KK_GarrisonHold
 	{
 		goal = vector.Zero;
 		IEntity body = CharacterBody(soldier);
-		if (!body || !CannotShoot(body) || !s_AttackReloadGoal.Contains(body))
+		if (
+			!body ||
+			!CannotShoot(body) ||
+			!CanAttackReload(body) ||
+			!s_AttackReloadGoal.Contains(body)
+		)
+		{
 			return false;
+		}
 
 		goal = s_AttackReloadGoal.Get(body);
 		return true;
 	}
 
-	// Cover farther from the threat, with that threat's line of sight
-	// blocked. Samples stay in the rear arc so a wall ahead of him is not
-	// a reload goal. A close hit in one direction is skipped. It does not
-	// cancel the rest of the search. With no threat, the nearest wall.
+	// Drop lean and crouch behind low cover when reloading in place or
+	// arriving at a reload cover spot.
+	protected static void DuckForReload(IEntity body)
+	{
+		if (!body)
+			return;
+
+		LeanToward(body, vector.Zero);
+		CharacterControllerComponent controller = Controller(body);
+		if (controller && controller.GetStance() == ECharacterStance.STAND)
+			controller.SetStanceChange(ECharacterStanceChange.STANCECHANGE_TOCROUCH);
+	}
+
+	// Prefer staying in existing cover (including crouching behind low
+	// cover). When exposed, pick the nearest nearby cover that blocks the
+	// threat's line of sight rather than pulling him far back into the open.
 	protected static bool AttackReloadCover(IEntity body, out vector goal)
 	{
 		goal = vector.Zero;
@@ -7210,72 +7353,117 @@ class KK_GarrisonHold
 
 		vector eye = threat + Vector(0, 1.6, 0);
 		if (!SightClear(world, body, eye, origin + Vector(0, 1.2, 0)))
+		{
+			LeanToward(body, vector.Zero);
 			return false;
+		}
+
+		// Low cover right here hides him crouched. Duck behind it instead
+		// of standing up and leaving cover.
+		if (!SightClear(world, body, eye, origin + Vector(0, 0.75, 0)))
+		{
+			DuckForReload(body);
+			return false;
+		}
+
+		CharacterControllerComponent controller = Controller(body);
+		if (
+			controller &&
+			controller.GetStance() == ECharacterStance.PRONE &&
+			!SightClear(world, body, eye, origin + Vector(0, 0.35, 0))
+		)
+		{
+			return false;
+		}
 
 		float here = vector.Distance(origin, threat);
-		float bestHidden = -1;
-		float bestOpen = -1;
-		vector openGoal = vector.Zero;
-		bool foundHidden = false;
-		bool foundOpen = false;
+		float bestFullDist = 100000;
+		float bestFullThreat = -1;
+		bool foundFull = false;
+		float bestLowDist = 100000;
+		float bestLowThreat = -1;
+		vector lowGoal = vector.Zero;
+		bool foundLow = false;
 
-		// Rear arc only. ±70 degrees is still moving away from the threat.
+		// Nearby rings first, ±90 degrees so a corner or wall beside him
+		// wins over running far back.
 		for (int ring = 0; ring < 3; ring++)
 		{
-			float distance = 5;
+			float distance = 2.5;
 			if (ring == 1)
-				distance = 9;
+				distance = 5.0;
 			else if (ring == 2)
-				distance = 14;
+				distance = 8.0;
 
-			for (int step = 0; step < 7; step++)
+			for (int step = 0; step < 9; step++)
 			{
-				float turn = -1.22 + (step * 2.44 / 6);
+				float turn = -1.57 + (step * 3.14 / 8);
 				vector point = StepAway(origin, threat, distance, turn);
 				if (!ReloadPointOpen(world, body, origin, point))
 					continue;
 
 				float fromThreat = vector.Distance(point, threat);
-				if (fromThreat + 0.75 < here)
+				if (fromThreat + 0.5 < here)
 					continue;
 
-				bool hidden = !SightClear(
+				float moveDist = vector.Distance(origin, point);
+				bool fullHidden = !SightClear(
 					world,
 					body,
 					eye,
 					point + Vector(0, 1.2, 0)
 				);
-				if (hidden && fromThreat > bestHidden)
+				if (fullHidden)
 				{
-					bestHidden = fromThreat;
-					goal = point;
-					foundHidden = true;
+					if (
+						moveDist + 0.25 < bestFullDist ||
+						(Math.AbsFloat(moveDist - bestFullDist) <= 0.25 && fromThreat > bestFullThreat)
+					)
+					{
+						bestFullDist = moveDist;
+						bestFullThreat = fromThreat;
+						goal = point;
+						foundFull = true;
+					}
 					continue;
 				}
 
-				if (hidden || fromThreat <= bestOpen)
+				bool lowHidden = !SightClear(
+					world,
+					body,
+					eye,
+					point + Vector(0, 0.75, 0)
+				);
+				if (!lowHidden)
 					continue;
 
-				bestOpen = fromThreat;
-				openGoal = point;
-				foundOpen = true;
+				if (
+					moveDist + 0.25 < bestLowDist ||
+					(Math.AbsFloat(moveDist - bestLowDist) <= 0.25 && fromThreat > bestLowThreat)
+				)
+				{
+					bestLowDist = moveDist;
+					bestLowThreat = fromThreat;
+					lowGoal = point;
+					foundLow = true;
+				}
 			}
+
+			// A close full-height cover spot already beats anything farther back.
+			if (foundFull)
+				return true;
 		}
 
-		if (foundHidden)
-			return true;
-
-		// Nothing hides him. Still leave the open ground toward the threat.
-		if (foundOpen)
+		if (foundLow)
 		{
-			goal = openGoal;
+			goal = lowGoal;
 			return true;
 		}
 
-		// Every rear sample hit a wall. A step straight away still gets him
-		// moving. Standing through the reload is the worse result.
-		goal = StepAway(origin, threat, 8, 0);
-		return vector.Distance(origin, goal) >= 2;
+		// No nearby cover blocks the threat. Reload low in place rather
+		// than running across open ground.
+		DuckForReload(body);
+		return false;
 	}
 
 	// True when the reload run is not actually carrying him. A cancel leaves
@@ -7311,7 +7499,7 @@ class KK_GarrisonHold
 		vector flat = point - origin;
 		flat[1] = 0;
 		float distance = flat.Length();
-		if (distance < 2)
+		if (distance < 1.5)
 			return false;
 
 		vector start = origin + Vector(0, 1.2, 0);
@@ -7325,7 +7513,8 @@ class KK_GarrisonHold
 		return fraction >= 0.82;
 	}
 
-	// Nearest solid surface in any direction, stood just short of it.
+	// Nearest nearby solid surface in any direction, stood just short of it.
+	// If already right beside cover, stay there instead of leaving it.
 	protected static bool NearestReloadWall(
 		BaseWorld world,
 		IEntity body,
@@ -7346,10 +7535,10 @@ class KK_GarrisonHold
 		{
 			float angle = (Math.PI2 * step) / 12;
 			vector dir = Vector(Math.Sin(angle), 0, Math.Cos(angle));
-			vector start = origin + Vector(0, 1.2, 0) + (dir * 0.4);
+			vector start = origin + Vector(0, 0.85, 0) + (dir * 0.35);
 			s_ReloadCoverTrace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
 			s_ReloadCoverTrace.Start = start;
-			s_ReloadCoverTrace.End = start + (dir * 16);
+			s_ReloadCoverTrace.End = start + (dir * 8);
 			s_ReloadCoverTrace.Exclude = body;
 			s_ReloadCoverTrace.TraceEnt = null;
 
@@ -7357,15 +7546,15 @@ class KK_GarrisonHold
 			if (fraction >= 0.98)
 				continue;
 
-			float distance = fraction * 16;
-			if (distance < 1.6)
-				continue;
+			float distance = 0.35 + (fraction * 8);
+			if (distance < 1.8)
+				return false;
 
 			if (best >= 0 && distance >= best)
 				continue;
 
 			best = distance;
-			goal = origin + (dir * (distance - 1.1));
+			goal = origin + (dir * (distance - 0.9));
 			goal[1] = origin[1];
 			found = true;
 		}
@@ -8284,7 +8473,7 @@ class KK_GarrisonHold
 		// A step is still carrying him. Writing the heading here yaws him
 		// onto the man, the move yaws him back, and that lasts until the
 		// contact ends.
-		if (AttackTraveling(body) || IsCoverShift(body) || !LifeStanding(controller))
+		if (AttackTraveling(body) || IsCoverShift(body) || IsCoverApproach(body) || !LifeStanding(controller))
 			return point;
 
 		vector flat = point - body.GetOrigin();
@@ -16208,5 +16397,28 @@ modded class SCR_CharacterHitZone
 	{
 		super.OnDamage(damageContext);
 		KK_GarrisonHold.NoteTargetDamaged(GetOwner(), damageContext);
+	}
+}
+
+// Guard against a cleared target on the same frame the vanilla attack BT ticks.
+modded class SCR_AIUpdateTargetAttackData
+{
+	override ENodeResult EOnTaskSimulate(AIAgent owner, float dt)
+	{
+		if (owner && KK_GarrisonHold.OnCqbOrder(owner))
+		{
+			SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(owner);
+			if (
+				soldier &&
+				soldier.m_UtilityComponent &&
+				soldier.m_UtilityComponent.m_CombatComponent &&
+				!soldier.m_UtilityComponent.m_CombatComponent.GetCurrentTarget()
+			)
+			{
+				return ENodeResult.FAIL;
+			}
+		}
+
+		return super.EOnTaskSimulate(owner, dt);
 	}
 }

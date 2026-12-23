@@ -180,6 +180,15 @@ modded class SCR_BaseGameMode
 	[Attribute("2.75", UIWidgets.EditBox, "Meters from the cover spot where the soldier drops out of sprint to raise his rifle and can settle into cover.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverStick;
 
+	[Attribute("60", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, when the nearest known enemy is at least this far away, the soldier sprints to cover or his step goal. 0 disables dynamic combat speed.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_AttackSprintRange;
+
+	[Attribute("20", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, when the nearest known enemy is within this range (outside close range), the soldier walks with weapon raised. Between this and sprint range, he jogs with weapon raised. 0 disables walking.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_AttackWalkRange;
+
+	[Attribute("5", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, if no solid cover is within this radius and the soldier is still moving to his destination, he sprints regardless of enemy distance. 0 disables open-ground sprint.", category: "Koopky CQB/Attack")]
+	protected float m_fKK_AttackOpenCoverRadius;
+
 	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - heard shot. Fire at a man he heard shoot, or at the place the shot came from, when he cannot see the shooter.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageHeardShot;
 
@@ -488,6 +497,9 @@ modded class SCR_BaseGameMode
 			KK_ReadFloat(context, "CoverRecontactShoot", m_fKK_CoverRecontactShoot);
 			KK_ReadFloat(context, "ReturnFire", m_fKK_ReturnFire);
 			KK_ReadFloat(context, "CoverStick", m_fKK_CoverStick);
+			KK_ReadFloat(context, "AttackSprintRange", m_fKK_AttackSprintRange);
+			KK_ReadFloat(context, "AttackWalkRange", m_fKK_AttackWalkRange);
+			KK_ReadFloat(context, "AttackOpenCoverRadius", m_fKK_AttackOpenCoverRadius);
 			KK_ReadBool(context, "AttackEngageHeardShot", m_bKK_AttackEngageHeardShot);
 			KK_ReadBool(context, "AttackEngageSuspected", m_bKK_AttackEngageSuspected);
 			KK_ReadBool(context, "AttackEngageThreatening", m_bKK_AttackEngageThreatening);
@@ -721,6 +733,9 @@ modded class SCR_BaseGameMode
 		context.WriteValue("CoverRecontactShoot", m_fKK_CoverRecontactShoot);
 		context.WriteValue("ReturnFire", m_fKK_ReturnFire);
 		context.WriteValue("CoverStick", m_fKK_CoverStick);
+		context.WriteValue("AttackSprintRange", m_fKK_AttackSprintRange);
+		context.WriteValue("AttackWalkRange", m_fKK_AttackWalkRange);
+		context.WriteValue("AttackOpenCoverRadius", m_fKK_AttackOpenCoverRadius);
 		context.WriteValue("AttackEngageHeardShot", m_bKK_AttackEngageHeardShot);
 		context.WriteValue("AttackEngageSuspected", m_bKK_AttackEngageSuspected);
 		context.WriteValue("AttackEngageThreatening", m_bKK_AttackEngageThreatening);
@@ -973,6 +988,21 @@ modded class SCR_BaseGameMode
 	float KK_GetCoverStick()
 	{
 		return Math.Max(m_fKK_CoverStick, 1.25);
+	}
+
+	float KK_GetAttackSprintRange()
+	{
+		return Math.Max(m_fKK_AttackSprintRange, 0);
+	}
+
+	float KK_GetAttackWalkRange()
+	{
+		return Math.Max(m_fKK_AttackWalkRange, 0);
+	}
+
+	float KK_GetAttackOpenCoverRadius()
+	{
+		return Math.Max(m_fKK_AttackOpenCoverRadius, 0);
 	}
 
 	bool KK_GetAttackEngageHeardShot()
@@ -1401,6 +1431,9 @@ modded class SCR_BaseGameMode
 	void KK_SetCoverRecontactShoot(float value) { m_fKK_CoverRecontactShoot = value; }
 	void KK_SetReturnFire(float value) { m_fKK_ReturnFire = value; }
 	void KK_SetCoverStick(float value) { m_fKK_CoverStick = value; }
+	void KK_SetAttackSprintRange(float value) { m_fKK_AttackSprintRange = value; }
+	void KK_SetAttackWalkRange(float value) { m_fKK_AttackWalkRange = value; }
+	void KK_SetAttackOpenCoverRadius(float value) { m_fKK_AttackOpenCoverRadius = value; }
 	void KK_SetAttackEngageHeardShot(bool value) { m_bKK_AttackEngageHeardShot = value; }
 	void KK_SetAttackEngageSuspected(bool value) { m_bKK_AttackEngageSuspected = value; }
 	void KK_SetAttackEngageThreatening(bool value) { m_bKK_AttackEngageThreatening = value; }

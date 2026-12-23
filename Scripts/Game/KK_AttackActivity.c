@@ -120,7 +120,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref map<AIAgent, float> m_mRegroupAt = new map<AIAgent, float>();
 	protected ref map<AIAgent, float> m_mCoverHold = new map<AIAgent, float>();
 	protected ref map<AIAgent, float> m_mCoverMissAt = new map<AIAgent, float>();
+	protected ref map<AIAgent, float> m_mCoverDetourAt = new map<AIAgent, float>();
+	protected ref map<AIAgent, float> m_mCoverDetourCool = new map<AIAgent, float>();
 	protected static const float COVER_MISS_COOLDOWN_MS = 1500;
+	protected ref map<AIAgent, EMovementType> m_mDynamicSpeed = new map<AIAgent, EMovementType>();
+	protected ref map<AIAgent, bool> m_mNearbyCover = new map<AIAgent, bool>();
+	protected ref map<AIAgent, float> m_mNearbyCoverAt = new map<AIAgent, float>();
+	protected ref map<AIAgent, vector> m_mNearbyCoverPos = new map<AIAgent, vector>();
+	protected static const float SPEED_HYSTERESIS = 4.0;
+	protected static const float NEARBY_COVER_CACHE_MS = 500;
+	protected static const float NEARBY_COVER_MOVE = 1.5;
 	// World time of the landed hit this man already left cover for.
 	protected ref map<AIAgent, float> m_mShotCoverAt = new map<AIAgent, float>();
 	// When that leave last ran. Hits inside the cooldown are swallowed.
@@ -231,6 +240,33 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		return mode.KK_GetAttackCloseRange();
 	}
+
+	protected float SprintRange()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return 60;
+
+		return mode.KK_GetAttackSprintRange();
+	}
+
+	protected float WalkRange()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return 20;
+
+		return mode.KK_GetAttackWalkRange();
+	}
+
+	protected float OpenCoverRadius()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return 5;
+
+		return mode.KK_GetAttackOpenCoverRadius();
+	}
 	// Men at the point stand this far apart. Closer than this and the
 	// squad stacks on one corner.
 	// After the last target drops, keep the attack in charge this long
@@ -243,6 +279,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected static const float COVER_SHOT_AWAY = 8;
 	// Further hits inside this do not start another cover search.
 	protected static const float COVER_SHOT_COOLDOWN_MS = 4000;
+	// Visible enemy inside this range and forward cone while moving to cover
+	// forces a raised-rifle jog-and-shoot instead of a rifle-down sprint.
+	protected static const float COVER_PATH_THREAT_RANGE = 45;
+	protected static const float COVER_PATH_THREAT_DOT = 0.55;
+	// If actual movement keeps heading into a known threat within this range
+	// for this long (e.g. a navmesh detour around a fence), abort that cover.
+	protected static const float COVER_DETOUR_ABORT_RANGE = 60;
+	protected static const float COVER_DETOUR_ABORT_DOT = 0.45;
+	protected static const float COVER_DETOUR_ABORT_MS = 500;
+	protected static const float COVER_DETOUR_COOLDOWN_MS = 4000;
 	// Below this he has stopped. Faster than this he is still on the sprint,
 	// and taking the sprint flag off turns that move into a sidestep.
 	protected static const float MEMBER_STOP = 1.25;
@@ -1151,6 +1197,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		mover.m_fBestGoalDist = FlatDistance(from, mover.m_vGoal);
 		mover.m_iNudges = 0;
 		SetCrouch(agent, false);
+		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now);
 		IssueAgent(agent, pair, mover, speed, now);
 	}
 
@@ -1195,6 +1242,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			mover.m_sFeet = "door, standing in the frame";
 		}
+
+		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now);
 
 		vector origin = body.GetOrigin();
 		float goalDist = FlatDistance(origin, mover.m_vGoal);
@@ -1276,7 +1325,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (speed == EMovementType.SPRINT && KK_GarrisonHold.IsBoundSprint(agent))
 			{
 				if (!KK_AgentMove.CrossingObstacle(agent))
+				{
+					KK_GarrisonHold.ReleaseCombatAim(agent);
 					ReleaseSprintLook(agent);
+				}
 			}
 		}
 	}
@@ -2112,7 +2164,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			side = -leash;
 
 		float threatAlong = vector.Dot(threat - m_vOrigin, axis);
-		float stopAt = threatAlong - Math.Max(CloseRange(), 8);
+		float stopAt = threatAlong - Math.Max(CloseRange() + 11, 20);
 		if (along > stopAt)
 			along = stopAt;
 		if (along < here)
@@ -2685,6 +2737,227 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			ApplyWeaponForSpeed(agent, speed);
 		}
+	}
+
+	// Dynamic combat speed for attack waypoints. Outside combat, keeps the
+	// pace default. In combat: sprints if exposed with no nearby cover and
+	// still moving to the destination, or if the nearest known enemy is far;
+	// jogs with weapon raised at mid-range; walks with weapon raised when close.
+	protected EMovementType DynamicAttackSpeed(
+		notnull AIAgent agent,
+		EMovementType baseSpeed,
+		vector destination,
+		float now)
+	{
+		float sprintRange = SprintRange();
+		if (sprintRange <= 0)
+		{
+			m_mDynamicSpeed.Remove(agent);
+			return baseSpeed;
+		}
+
+		IEntity body = agent.GetControlledEntity();
+		if (!body)
+			return baseSpeed;
+
+		vector threat;
+		float threatDist;
+		if (!NearestCombatThreat(body, threat, threatDist))
+		{
+			m_mDynamicSpeed.Remove(agent);
+			return baseSpeed;
+		}
+
+		float destDist = FlatDistance(body.GetOrigin(), destination);
+		bool movingTowardNearThreat = false;
+		if (threatDist <= COVER_PATH_THREAT_RANGE && destDist > 0.5 && threatDist > 0.5)
+		{
+			vector toDest = destination - body.GetOrigin();
+			toDest[1] = 0;
+			vector toThreat = threat - body.GetOrigin();
+			toThreat[1] = 0;
+			if (toDest.Length() > 0.5 && toThreat.Length() > 0.5)
+			{
+				toDest.Normalize();
+				toThreat.Normalize();
+				movingTowardNearThreat = vector.Dot(toDest, toThreat) > 0.35;
+			}
+		}
+
+		if (
+			!movingTowardNearThreat &&
+			OpenCoverRadius() > 0 &&
+			destDist > CoverStick() &&
+			!HasNearbyCover(agent, body, threat, now)
+		)
+		{
+			m_mDynamicSpeed.Set(agent, EMovementType.SPRINT);
+			return EMovementType.SPRINT;
+		}
+
+		float walkRange = WalkRange();
+		bool hasPrev = m_mDynamicSpeed.Contains(agent);
+		EMovementType prev = baseSpeed;
+		if (hasPrev)
+			prev = m_mDynamicSpeed.Get(agent);
+
+		float sprintThreshold = sprintRange;
+		if (hasPrev && prev == EMovementType.SPRINT)
+			sprintThreshold = Math.Max(sprintRange - SPEED_HYSTERESIS, 0);
+
+		float walkThreshold = walkRange;
+		if (hasPrev && prev == EMovementType.WALK && walkRange > 0)
+			walkThreshold = walkRange + SPEED_HYSTERESIS;
+
+		EMovementType chosen = EMovementType.RUN;
+		if (threatDist >= sprintThreshold)
+			chosen = EMovementType.SPRINT;
+		else if (walkRange > 0 && threatDist <= walkThreshold)
+			chosen = EMovementType.WALK;
+
+		m_mDynamicSpeed.Set(agent, chosen);
+		return chosen;
+	}
+
+	// Nearest known enemy to this soldier: checks his own target, every
+	// squadmate's live target, remembered squad threat, or incoming fire.
+	protected bool NearestCombatThreat(
+		notnull IEntity body,
+		out vector threat,
+		out float distance)
+	{
+		threat = vector.Zero;
+		distance = 99999;
+		vector origin = body.GetOrigin();
+		bool found = false;
+
+		vector own;
+		if (ContactThreat(body, own))
+		{
+			threat = own;
+			distance = FlatDistance(origin, own);
+			found = true;
+		}
+
+		foreach (KK_AttackPair pair : m_aPairs)
+		{
+			if (!pair)
+				continue;
+
+			foreach (AIAgent mate : pair.m_aAgents)
+			{
+				if (!mate)
+					continue;
+
+				IEntity mateBody = mate.GetControlledEntity();
+				if (!mateBody || mateBody == body)
+					continue;
+
+				vector seen;
+				if (!ContactThreat(mateBody, seen))
+					continue;
+
+				float d = FlatDistance(origin, seen);
+				if (!found || d < distance)
+				{
+					threat = seen;
+					distance = d;
+					found = true;
+				}
+			}
+		}
+
+		if (found)
+			return true;
+
+		vector remembered;
+		if (SquadThreat(remembered))
+		{
+			threat = remembered;
+			distance = FlatDistance(origin, remembered);
+			return true;
+		}
+
+		vector shotDir;
+		if (KK_GarrisonHold.ShotFrom(body, shotDir))
+		{
+			shotDir[1] = 0;
+			if (shotDir.Length() > 0.01)
+			{
+				shotDir.Normalize();
+				threat = origin + (shotDir * 50);
+				distance = 50;
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// Cached 4-direction solid-cover probe around the soldier.
+	protected bool HasNearbyCover(
+		notnull AIAgent agent,
+		notnull IEntity body,
+		vector threat,
+		float now)
+	{
+		float radius = OpenCoverRadius();
+		if (radius <= 0)
+			return true;
+
+		vector origin = body.GetOrigin();
+		if (
+			m_mNearbyCoverAt.Contains(agent) &&
+			now - m_mNearbyCoverAt.Get(agent) < NEARBY_COVER_CACHE_MS &&
+			m_mNearbyCoverPos.Contains(agent) &&
+			FlatDistance(origin, m_mNearbyCoverPos.Get(agent)) < NEARBY_COVER_MOVE &&
+			m_mNearbyCover.Contains(agent)
+		)
+			return m_mNearbyCover.Get(agent);
+
+		vector toThreat = threat - origin;
+		toThreat[1] = 0;
+		if (toThreat.Length() > 0.5)
+		{
+			toThreat.Normalize();
+		}
+		else
+		{
+			toThreat = body.GetTransformAxis(2);
+			toThreat[1] = 0;
+			if (toThreat.Length() > 0.01)
+				toThreat.Normalize();
+			else
+				toThreat = Vector(0, 0, 1);
+		}
+
+		vector right = Vector(-toThreat[2], 0, toThreat[0]);
+		vector start = origin + Vector(0, 1.1, 0);
+
+		bool hasCover =
+			NearbyCoverRay(start, toThreat, radius) ||
+			NearbyCoverRay(start, toThreat * -1, radius) ||
+			NearbyCoverRay(start, right, radius) ||
+			NearbyCoverRay(start, right * -1, radius);
+
+		m_mNearbyCover.Set(agent, hasCover);
+		m_mNearbyCoverAt.Set(agent, now);
+		m_mNearbyCoverPos.Set(agent, origin);
+		return hasCover;
+	}
+
+	protected bool NearbyCoverRay(vector start, vector direction, float reach)
+	{
+		IEntity hit;
+		float dist = RayCoverSegment(start + (direction * 0.2), direction, reach, hit);
+		if (dist < 0.15)
+			return false;
+
+		string material = m_CoverTrace.TraceMaterial;
+		if (CoverNameIsFoliage(hit, material) || CoverNameIsRoad(hit, material))
+			return false;
+
+		return true;
 	}
 
 	// A sprint bound drops the rifle so the run is not cut short. Walk, jog,
@@ -3457,6 +3730,27 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return velocity.Length();
 	}
 
+	// Actual travel direction while moving (catches navmesh detours around fences/doors),
+	// falling back to straight-line cover direction while starting off.
+	protected vector CoverTravelDir(IEntity body, vector coverSpot, out float speed)
+	{
+		speed = 0;
+		if (!body)
+			return vector.Zero;
+
+		Physics physics = body.GetPhysics();
+		if (physics)
+		{
+			vector velocity = physics.GetVelocity();
+			velocity[1] = 0;
+			speed = velocity.Length();
+			if (speed > 0.8)
+				return velocity;
+		}
+
+		return coverSpot - body.GetOrigin();
+	}
+
 	// The pair's contact is over. The lead is the rally, and the push waits.
 	protected void MarkRegroup(AIAgent agent)
 	{
@@ -3674,10 +3968,25 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent || IsTakeCover() || !KK_GarrisonHold.AttackEngageEnabled())
 			return false;
 
+		IEntity body = agent.GetControlledEntity();
+		bool firedAt = body && KK_GarrisonHold.FiredAt(body);
+		IEntity spottedEnemy;
+		vector spottedAim;
+		bool spottedAhead = body && KK_GarrisonHold.SpottedInForwardCone(
+			body,
+			body.GetTransformAxis(2),
+			0.2,
+			COVER_PATH_THREAT_RANGE,
+			spottedEnemy,
+			spottedAim
+		);
+
 		bool contact = HasCombatTarget(agent);
 		if (!contact && KK_GarrisonHold.PerceivedFireActive(agent))
 			contact = true;
 		if (!contact && KK_GarrisonHold.EngageContactOpen(agent))
+			contact = true;
+		if (!contact && (firedAt || spottedAhead))
 			contact = true;
 
 		if (!contact)
@@ -3690,7 +3999,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (GetGame() && GetGame().GetWorld())
 			now = GetGame().GetWorld().GetWorldTime();
 
-		if (SeesCurrentTarget(agent))
+		if (SeesCurrentTarget(agent) || firedAt || spottedAhead)
 		{
 			m_mSeenAt.Set(agent, now);
 			return true;
@@ -4130,6 +4439,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mContactWall.Remove(agent);
 				m_mContactKind.Remove(agent);
 				m_mContactOrder.Remove(agent);
+				m_mCoverDetourAt.Remove(agent);
+				m_mCoverDetourCool.Remove(agent);
 				m_mReturnFireSince.Remove(agent);
 				m_mShotCoverAt.Remove(agent);
 				m_mShotSearchAt.Remove(agent);
@@ -4138,6 +4449,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				if (agent.GetControlledEntity())
 				{
 					KK_GarrisonHold.SetCoverScramble(agent.GetControlledEntity(), false);
+					KK_GarrisonHold.SetCoverShift(agent.GetControlledEntity(), false);
 					KK_GarrisonHold.SetCoverSnap(agent.GetControlledEntity(), false);
 					KK_GarrisonHold.ReleaseEngageFeet(agent);
 				}
@@ -4165,12 +4477,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!body)
 			return true;
 
-		// A dry gun cannot take the shoot-first plant. That plant cancels
-		// the move and locks his feet, and the reload then finishes in place.
+		// A dry gun cannot take the shoot-first plant. Keep him pinned if
+		// he is already in cover; SteerAttackReload unpins him only when it
+		// actually moves him to better reload cover.
 		if (KK_GarrisonHold.CannotShoot(body))
 		{
 			KK_GarrisonHold.ReleaseEngageFeet(agent);
-			KK_GarrisonHold.SetPinned(body, false);
 			KK_GarrisonHold.PressPerceivedEnemy(agent);
 			return true;
 		}
@@ -4427,9 +4739,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 		// Close to the cover spot, drop out of the sprint and hand the final
 		// step to a tactical combat move so he settles onto the exact spot.
 		bool nearCover = have && gap <= CoverStick();
+		bool wasScramble = KK_GarrisonHold.IsCoverScramble(body);
+		bool wasShift = KK_GarrisonHold.IsCoverShift(body);
 		EMovementType coverMoveSpeed = EMovementType.SPRINT;
 		if (nearCover)
 		{
+			m_mCoverDetourAt.Remove(agent);
 			if (gap > 1.8)
 				coverMoveSpeed = EMovementType.RUN;
 			else
@@ -4449,29 +4764,210 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 		else
 		{
-			KK_GarrisonHold.SetCoverShift(body, false);
-			KK_GarrisonHold.SetCoverSnap(body, false);
-			KK_GarrisonHold.SetCoverScramble(body, true);
-			KK_GarrisonHold.LockSprintMove(body, true);
-			KK_GarrisonHold.ReleaseEngageFeet(agent);
-			KK_GarrisonHold.SetPinned(body, false);
-			KK_GarrisonHold.SetCoverApproach(body, true);
-			SetContactStance(agent, ECharacterStance.STAND);
-			// Facing the threat turns the dash into a backward walk. The
-			// rifle comes down and the sprint is put back on every pass,
-			// not only when the order is reissued.
-			KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
-			KK_GarrisonHold.ReleaseCombatAim(agent);
-			ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
-			// Drop any stored enemy/path/sprint look so AI navigation controls
-			// facing along the navmesh path to cover.
-			KK_GarrisonHold.ClearPathLook(body);
-			KK_GarrisonHold.ClearSprintLook(body);
-			CancelLook(agent);
-			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
+			coverMoveSpeed = DynamicAttackSpeed(agent, EMovementType.SPRINT, spot, now);
+			IEntity pathEnemy;
+			vector pathAim;
+			float travelSpeed;
+			vector travelDir = CoverTravelDir(body, spot, travelSpeed);
+			bool threatInPath = have && KK_GarrisonHold.SpottedInForwardCone(
+				body,
+				travelDir,
+				COVER_PATH_THREAT_DOT,
+				COVER_PATH_THREAT_RANGE,
+				pathEnemy,
+				pathAim
+			);
+
+			// Actual navmesh route is carrying him straight toward a known threat
+			// (visible enemy, squad threat, or incoming fire): abort this cover
+			// spot and pick a safer one (or plant and fight).
+			bool detourCool =
+				m_mCoverDetourCool.Contains(agent) &&
+				now - m_mCoverDetourCool.Get(agent) < COVER_DETOUR_COOLDOWN_MS;
+			bool movingTowardThreat = false;
+			if (!detourCool && have && travelSpeed > 0.8)
+			{
+				vector detourThreat;
+				bool hasDetourThreat = false;
+				if (threatInPath && pathEnemy)
+				{
+					detourThreat = pathEnemy.GetOrigin();
+					hasDetourThreat = true;
+				}
+				else
+				{
+					hasDetourThreat = CoverThreat(body, detourThreat);
+				}
+
+				if (hasDetourThreat)
+				{
+					vector toDetourThreat = detourThreat - body.GetOrigin();
+					toDetourThreat[1] = 0;
+					float detourDist = toDetourThreat.Length();
+					if (detourDist > 0.5 && detourDist <= COVER_DETOUR_ABORT_RANGE)
+					{
+						vector moveNorm = travelDir;
+						moveNorm[1] = 0;
+						if (moveNorm.Length() > 0.1)
+						{
+							moveNorm.Normalize();
+							toDetourThreat.Normalize();
+							movingTowardThreat = vector.Dot(moveNorm, toDetourThreat) >= COVER_DETOUR_ABORT_DOT;
+						}
+					}
+				}
+			}
+
+			if (movingTowardThreat)
+			{
+				if (!m_mCoverDetourAt.Contains(agent))
+				{
+					m_mCoverDetourAt.Set(agent, now);
+				}
+				else if (now - m_mCoverDetourAt.Get(agent) >= COVER_DETOUR_ABORT_MS)
+				{
+					m_mCoverDetourAt.Remove(agent);
+					m_mCoverDetourCool.Set(agent, now);
+					RememberLeftCover(agent);
+					ReleaseCoverPost(agent);
+					m_mContactCover.Remove(agent);
+					m_mContactWall.Remove(agent);
+					m_mContactKind.Remove(agent);
+					m_mContactOrder.Remove(agent);
+					m_CoverRotating.RemoveItem(agent);
+
+					vector newSpot;
+					vector newWall;
+					int newKind;
+					m_bSkipCover = true;
+					m_vSkipCover = spot;
+					bool repicked = PickContactCover(
+						body,
+						newSpot,
+						newWall,
+						newKind,
+						0,
+						0,
+						SeekCoverTowardPoint(),
+						0,
+						true
+					);
+					m_bSkipCover = false;
+
+					if (repicked)
+					{
+						spot = newSpot;
+						wall = newWall;
+						kind = newKind;
+						m_mContactCover.Set(agent, spot);
+						m_mContactWall.Set(agent, wall);
+						m_mContactKind.Set(agent, kind);
+						BindCoverPost(agent);
+						ordered = false;
+						threatInPath = KK_GarrisonHold.SpottedInForwardCone(
+							body,
+							spot - body.GetOrigin(),
+							COVER_PATH_THREAT_DOT,
+							COVER_PATH_THREAT_RANGE,
+							pathEnemy,
+							pathAim
+						);
+
+						if (SCR_BaseGameMode.KK_LogEnabled())
+							PrintFormat("KK: Attack %1 aborted cover detour into threat, repicked %2", SoldierName(agent), spot);
+					}
+					else
+					{
+						m_mCoverMissAt.Set(agent, now);
+						KK_GarrisonHold.SetCoverScramble(body, false);
+						KK_GarrisonHold.SetCoverShift(body, false);
+						KK_GarrisonHold.SetCoverApproach(body, false);
+						KK_GarrisonHold.SetCoverSnap(body, false);
+						KK_GarrisonHold.SetBoundSprint(body, false);
+						KK_GarrisonHold.LockSprintMove(body, false);
+						CancelAgent(agent);
+						KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
+						KK_GarrisonHold.PlantForContact(body);
+						ApplyWeaponForSpeed(agent, EMovementType.IDLE);
+						if (!KK_GarrisonHold.EngageHoldWeapon(body))
+							SetWeapon(agent, true);
+						KK_GarrisonHold.PressPerceivedEnemy(agent);
+						return true;
+					}
+				}
+			}
+			else
+			{
+				m_mCoverDetourAt.Remove(agent);
+			}
+
+			if (threatInPath)
+			{
+				coverMoveSpeed = EMovementType.RUN;
+
+				KK_GarrisonHold.SetCoverScramble(body, false);
+				KK_GarrisonHold.SetCoverShift(body, true);
+				KK_GarrisonHold.SetCoverSnap(body, false);
+				KK_GarrisonHold.ClearSprintLook(body);
+				KK_GarrisonHold.LockSprintMove(body, true);
+				KK_GarrisonHold.ReleaseEngageFeet(agent);
+				KK_GarrisonHold.SetPinned(body, false);
+				KK_GarrisonHold.SetCoverApproach(body, true);
+				SetContactStance(agent, ECharacterStance.STAND);
+				ApplyWeaponForSpeed(agent, coverMoveSpeed);
+				if (!KK_GarrisonHold.EngageHoldWeapon(body))
+					SetWeapon(agent, true);
+				KK_AgentMove.SetWantedSpeed(agent, coverMoveSpeed);
+				KK_GarrisonHold.PressPerceivedEnemy(agent);
+			}
+			else if (coverMoveSpeed == EMovementType.SPRINT)
+			{
+				KK_GarrisonHold.SetCoverShift(body, false);
+				KK_GarrisonHold.SetCoverSnap(body, false);
+				KK_GarrisonHold.SetCoverScramble(body, true);
+				KK_GarrisonHold.LockSprintMove(body, true);
+				KK_GarrisonHold.ReleaseEngageFeet(agent);
+				KK_GarrisonHold.SetPinned(body, false);
+				KK_GarrisonHold.SetCoverApproach(body, true);
+				SetContactStance(agent, ECharacterStance.STAND);
+				// Facing the threat turns the dash into a backward walk. The
+				// rifle comes down and the sprint is put back on every pass,
+				// not only when the order is reissued.
+				KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
+				KK_GarrisonHold.ReleaseCombatAim(agent);
+				ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
+				// Drop any stored enemy/path/sprint look so AI navigation controls
+				// facing along the navmesh path to cover.
+				KK_GarrisonHold.ClearPathLook(body);
+				KK_GarrisonHold.ClearSprintLook(body);
+				CancelLook(agent);
+				KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
+			}
+			else
+			{
+				coverMoveSpeed = EMovementType.RUN;
+
+				KK_GarrisonHold.SetCoverScramble(body, false);
+				KK_GarrisonHold.SetCoverShift(body, false);
+				KK_GarrisonHold.SetCoverSnap(body, false);
+				KK_GarrisonHold.ClearSprintLook(body);
+				KK_GarrisonHold.LockSprintMove(body, true);
+				KK_GarrisonHold.ReleaseEngageFeet(agent);
+				KK_GarrisonHold.SetPinned(body, false);
+				KK_GarrisonHold.SetCoverApproach(body, true);
+				SetContactStance(agent, ECharacterStance.STAND);
+				ApplyWeaponForSpeed(agent, coverMoveSpeed);
+				if (!KK_GarrisonHold.EngageHoldWeapon(body))
+					SetWeapon(agent, true);
+				KK_AgentMove.SetWantedSpeed(agent, coverMoveSpeed);
+			}
 		}
 
+		bool modeFlipped =
+			wasScramble != KK_GarrisonHold.IsCoverScramble(body) ||
+			wasShift != KK_GarrisonHold.IsCoverShift(body);
 		bool due = !ordered ||
+			modeFlipped ||
 			now - m_mContactOrder.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
 		if (!due)
 			return true;
@@ -4599,7 +5095,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		float best = -1;
 		int bestKind = 0;
-		int bestTier = -1;
+		int bestTier = -100;
 		bool found = false;
 		bool bestIsPost = false;
 		int bestPost = -1;
@@ -4611,14 +5107,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (hasPoint)
 			here = FlatDistance(origin, point);
 		vector toThreat = vector.Zero;
+		float threatDist = 0;
 		bool aimed = false;
 		if (known)
 		{
 			toThreat = threat - origin;
 			toThreat[1] = 0;
-			if (toThreat.Length() > 0.5)
+			threatDist = toThreat.Length();
+			if (threatDist > 0.5)
 			{
-				toThreat.Normalize();
+				toThreat = toThreat / threatDist;
 				aimed = true;
 			}
 		}
@@ -4716,8 +5214,29 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (SkipsCover(candidate))
 				continue;
 
-			if (minFromSelf > 0 && FlatDistance(origin, candidate) < minFromSelf)
+			float run = FlatDistance(origin, candidate);
+			if (minFromSelf > 0 && run < minFromSelf)
 				continue;
+
+			float moveToward = 0;
+			float candThreatDist = threatDist;
+			if (aimed)
+			{
+				if (run > 0.5)
+				{
+					vector moveDelta = candidate - origin;
+					moveDelta[1] = 0;
+					moveToward = vector.Dot(moveDelta / run, toThreat);
+				}
+
+				candThreatDist = FlatDistance(candidate, threat);
+				// Never run past a threat or into close-quarters with it just to reach cover.
+				if (moveToward > 0.5 && run > 2.0)
+				{
+					if (candThreatDist < CloseRange() || run >= threatDist * 0.85)
+						continue;
+				}
+			}
 
 			if (CoverCrowded(body, candidate) && kind <= bestKind)
 				continue;
@@ -4745,12 +5264,21 @@ class KK_AttackActivity : SCR_AIActivityBase
 				}
 				if (onRoad)
 					tier -= 2;
-				if (isToward)
+				if (isToward && (!aimed || threatDist >= 60))
 					tier++;
 			}
 			else if (!onRoad)
 			{
 				tier = 1;
+			}
+
+			// Prefer lateral or rear cover over dashing straight toward a nearby threat.
+			if (aimed && moveToward > 0.45 && run > 4.0 && candThreatDist < threatDist - 2.0)
+			{
+				if (threatDist < 30)
+					tier -= 2;
+				else if (threatDist < 60)
+					tier -= 1;
 			}
 
 			if (tier < bestTier)
@@ -4759,7 +5287,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (tier == bestTier && kind < bestKind)
 				continue;
 
-			float run = FlatDistance(origin, candidate);
 			if (tier == bestTier && kind == bestKind && best >= 0 && run >= best)
 				continue;
 
@@ -4813,21 +5340,26 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return true;
 	}
 
-	// A building waits out the rotate unless the flyby comes through the
-	// opening he is posted in. Weaker cover looks again every few seconds,
-	// and a second while his feet sit in the shot's flyby tube.
+	// Solid cover (wall, fence, building) holds until the visible threat is
+	// dealt with, unless fire comes from the unshielded side. Weak/open cover
+	// still upgrades quickly.
 	protected bool CoverLeaveDue(AIAgent agent, IEntity body, float now, int kind)
 	{
 		bool exposed = FlybyFromExposedSide(agent, body);
-		if (kind >= 3 && !exposed)
+		if (kind >= 2 && !exposed)
+		{
+			if (SeesCurrentTarget(agent))
+				return false;
+
 			return CoverRotateDue(agent, now);
+		}
 
 		if (!agent || !m_mCoverHold.Contains(agent))
 			return false;
 
 		float seconds = 4;
-		if (exposed || (body && KK_GarrisonHold.FiredAt(body)))
-			seconds = 1;
+		if (exposed)
+			seconds = 1.5;
 
 		return now - m_mCoverHold.Get(agent) >= seconds * 1000 * CoverStagger(agent);
 	}
@@ -6111,6 +6643,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_mContactKind.Set(agent, backKind);
 		}
 
+		EMovementType returnSpeed = DynamicAttackSpeed(agent, EMovementType.RUN, backTo, now);
+
 		KK_AgentMove.Issue(
 			this,
 			m_Group,
@@ -6118,9 +6652,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			backTo,
 			m_mSoloHandlers,
 			KK_AgentMove.SprintPriorityLevel(),
-			EMovementType.RUN
+			returnSpeed
 		);
-		ApplyWeaponForSpeed(agent, EMovementType.RUN);
+		ApplyWeaponForSpeed(agent, returnSpeed);
 		KK_GarrisonHold.SetRecalled(agent, true);
 		SetCrouch(agent, false);
 		m_mReturnAt.Set(agent, now);
@@ -6840,6 +7374,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mCoverAt.Clear();
 		m_mCoverHold.Clear();
 		m_mCoverMissAt.Clear();
+		m_mCoverDetourAt.Clear();
+		m_mCoverDetourCool.Clear();
+		m_mDynamicSpeed.Clear();
+		m_mNearbyCover.Clear();
+		m_mNearbyCoverAt.Clear();
+		m_mNearbyCoverPos.Clear();
 		m_mShotCoverAt.Clear();
 		m_mShotSearchAt.Clear();
 		m_mReturnFireSince.Clear();
@@ -6988,6 +7528,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		SendCancelMessagesToAllAgents();
+		m_mCoverDetourAt.Clear();
+		m_mCoverDetourCool.Clear();
+		m_mDynamicSpeed.Clear();
+		m_mNearbyCover.Clear();
+		m_mNearbyCoverAt.Clear();
+		m_mNearbyCoverPos.Clear();
 		KK_GarrisonHold.ReleaseOrderGroup(m_Group);
 	}
 

@@ -95,6 +95,9 @@ class KK_CQBFloatEditorAttribute : SCR_BaseValueListEditorAttribute
 			case 71: return mode.KK_GetCoverRecontactShoot();
 			case 73: return mode.KK_GetReturnFire();
 			case 72: return mode.KK_GetCoverStick();
+			case 74: return mode.KK_GetAttackSprintRange();
+			case 75: return mode.KK_GetAttackWalkRange();
+			case 76: return mode.KK_GetAttackOpenCoverRadius();
 			case 67: return mode.KK_GetAttackContactFlank();
 			case 68: return mode.KK_GetAttackContactLeash();
 			case 69: return mode.KK_GetAttackContactMemory();
@@ -164,6 +167,9 @@ class KK_CQBFloatEditorAttribute : SCR_BaseValueListEditorAttribute
 			case 71: mode.KK_SetCoverRecontactShoot(value); break;
 			case 73: mode.KK_SetReturnFire(value); break;
 			case 72: mode.KK_SetCoverStick(value); break;
+			case 74: mode.KK_SetAttackSprintRange(value); break;
+			case 75: mode.KK_SetAttackWalkRange(value); break;
+			case 76: mode.KK_SetAttackOpenCoverRadius(value); break;
 			case 67: mode.KK_SetAttackContactFlank(value); break;
 			case 68: mode.KK_SetAttackContactLeash(value); break;
 			case 69: mode.KK_SetAttackContactMemory(value); break;
@@ -681,6 +687,12 @@ class KK_CQBAttrCoverRecontactShoot : KK_CQBFloatEditorAttribute {}
 class KK_CQBAttrReturnFire : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrCoverStick : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackSprintRange : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackWalkRange : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackOpenCoverRadius : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackEngageHeardShot : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
