@@ -1296,8 +1296,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		bool needsReissue = standing || !MovingIndividually(agent);
-		if (needsReissue && now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
+		bool wasBoundSprint = KK_GarrisonHold.IsBoundSprint(agent);
+		bool sprintFlipped = wasBoundSprint && speed != EMovementType.SPRINT;
+		bool needsReissue = standing || !MovingIndividually(agent) || sprintFlipped;
+		if (needsReissue && (sprintFlipped || now - mover.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS))
 		{
 			mover.m_sFeet = "reissuing the step";
 			IEntity stood = agent.GetControlledEntity();
@@ -3039,6 +3041,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		KK_GarrisonHold.SetAdvancing(agent, true);
 		if (wasSprinting)
 			KK_GarrisonHold.RaiseAfterSprint(agent);
+		else if (!KK_GarrisonHold.EngageHoldWeapon(agent))
+			SetWeapon(agent, true);
 	}
 
 	protected bool UpdateDoors(notnull KK_AttackPair pair)
@@ -3908,6 +3912,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
 				if (EngagePlantHolds(agent))
 					continue;
+				ApplyWeaponForSpeed(agent, EMovementType.RUN);
 
 				bool due = !m_mRegroupAt.Contains(agent) ||
 					now - m_mRegroupAt.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS;
