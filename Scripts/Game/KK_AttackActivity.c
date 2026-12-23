@@ -2424,7 +2424,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		toThreat.Normalize();
 
-		float reach = Math.Clamp(CoverRadius(), 8, 14);
+		float stepDist = FlatDistance(body.GetOrigin(), origin);
+		float maxRun = Math.Max(stepDist, StepLength()) + 3;
+		float reach = Math.Clamp(CoverRadius(), 6, Math.Min(StepLength() * 0.5, 10));
 		vector best = goal;
 		float bestRun = -1;
 		int bestKind = 0;
@@ -2443,10 +2445,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 			vector hit = origin + (dir * distance);
 			hit[1] = origin[1];
 			vector candidate;
-			if (!LeeSpot(origin, hit, toThreat, candidate))
+			if (!LeeSpot(origin, hit, threat, candidate))
 				continue;
 
-			if (FlatDistance(body.GetOrigin(), candidate) < 2)
+			float fromSelf = FlatDistance(body.GetOrigin(), candidate);
+			if (fromSelf < 2 || fromSelf > maxRun)
 				continue;
 
 			if (CoverCrowded(body, candidate) && kind <= bestKind)
@@ -4550,7 +4553,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		wallDir = vector.Zero;
 		coverKind = 0;
 		vector threat;
-		bool known = ContactThreat(body, threat);
+		bool known = CoverThreat(body, threat);
 		float nearReach = CoverRadius();
 		float reach = nearReach;
 		if (singlePassFresh)
@@ -4644,15 +4647,40 @@ class KK_AttackActivity : SCR_AIActivityBase
 			{
 				vector hit = origin + (dir * distance);
 				hit[1] = origin[1];
-				face = toThreat;
-				if (!LeeSpot(origin, hit, toThreat, candidate))
+				if (!LeeSpot(origin, hit, threat, candidate))
 					continue;
+
+				vector candToThreat = threat - candidate;
+				candToThreat[1] = 0;
+				if (candToThreat.Length() > 0.5)
+				{
+					candToThreat.Normalize();
+					face = candToThreat;
+				}
+				else
+				{
+					face = toThreat;
+				}
 			}
 			else if (!rayPost)
 			{
 				candidate = CoverSpot(origin, dir, distance);
 				if (distance < 1.6 && kind >= 2)
 					candidate = OnNavmesh(origin);
+
+				if (aimed)
+				{
+					vector candToThreat = threat - candidate;
+					candToThreat[1] = 0;
+					if (candToThreat.Length() <= 0.5)
+						continue;
+
+					candToThreat.Normalize();
+					if (!CoverShields(candidate, candToThreat))
+						continue;
+
+					face = candToThreat;
+				}
 			}
 
 			if (SkipsCover(candidate))
@@ -5158,10 +5186,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// A point just past the face, away from the threat. A snap back onto
 	// the face the threat can see is rejected. A step to either side
 	// catches the corner when the straight point falls inside the building.
-	protected bool LeeSpot(vector origin, vector hit, vector toThreat, out vector spot)
+	protected bool LeeSpot(vector origin, vector hit, vector threat, out vector spot)
 	{
 		spot = origin;
-		vector side = Vector(-toThreat[2], 0, toThreat[0]);
+		vector hitToThreat = threat - hit;
+		hitToThreat[1] = 0;
+		if (hitToThreat.Length() <= 0.5)
+			return false;
+
+		hitToThreat.Normalize();
+		vector side = Vector(-hitToThreat[2], 0, hitToThreat[0]);
 		bool found = false;
 		float best = 0;
 
@@ -5176,16 +5210,23 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (i == 3 || i == 5)
 				slide = -2.5;
 
-			vector raw = hit - (toThreat * back) + (side * slide);
+			vector raw = hit - (hitToThreat * back) + (side * slide);
 			raw[1] = origin[1];
 			vector candidate;
 			if (!m_Pathfinding || !m_Pathfinding.GetClosestPositionOnNavmesh(raw, Vector(2, 2, 2), candidate))
 				continue;
 			vector fromHit = candidate - hit;
 			fromHit[1] = 0;
-			if (vector.Dot(fromHit, toThreat) > 0.4)
+			if (vector.Dot(fromHit, hitToThreat) > 0.4)
 				continue;
-			if (!CoverShields(candidate, toThreat))
+
+			vector candToThreat = threat - candidate;
+			candToThreat[1] = 0;
+			if (candToThreat.Length() <= 0.5)
+				continue;
+
+			candToThreat.Normalize();
+			if (!CoverShields(candidate, candToThreat))
 				continue;
 
 			float run = FlatDistance(origin, candidate);
@@ -5440,7 +5481,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return false;
 
 		vector threat;
-		bool known = ContactThreat(body, threat);
+		bool known = CoverThreat(body, threat);
 		vector toThreat = vector.Zero;
 		bool aimed = false;
 		if (known)
@@ -5622,6 +5663,30 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		float wait = seconds * 1000 * CoverStagger(agent);
 		return now - m_mCoverHold.Get(agent) >= wait;
+	}
+
+	protected bool CoverThreat(IEntity body, out vector threat)
+	{
+		if (ContactThreat(body, threat))
+			return true;
+
+		if (SquadThreat(threat))
+			return true;
+
+		vector shotDir;
+		if (body && KK_GarrisonHold.ShotFrom(body, shotDir))
+		{
+			shotDir[1] = 0;
+			if (shotDir.Length() > 0.01)
+			{
+				shotDir.Normalize();
+				threat = body.GetOrigin() + (shotDir * 50);
+				return true;
+			}
+		}
+
+		threat = vector.Zero;
+		return false;
 	}
 
 	protected bool ContactThreat(IEntity body, out vector threat)
