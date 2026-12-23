@@ -4625,9 +4625,10 @@ class KK_GarrisonHold
 			return false;
 
 		// Attack heals on its own clock. A wounded soldier moves into cover
-		// away from the threat first, then bandages there.
+		// away from the threat first, then bandages there. Only counts as
+		// healing if he actually has a usable item (or is already mid-gesture).
 		if (IsAttackSearch(body))
-			return true;
+			return s_HealGestureItem.Contains(body) || FindMedicalItem(body) != null;
 
 		if (!OrderOwnsBehavior(body))
 			return false;
@@ -4703,7 +4704,18 @@ class KK_GarrisonHold
 			s_AttackHealAt.Remove(body);
 			s_AttackHealCoverSince.Remove(body);
 			s_AttackHealCoverDone.Insert(body);
-			return false;
+
+			SCR_AIUtilityComponent stopUtility = UtilityOf(body);
+			if (stopUtility)
+			{
+				AIAgent stopAgent = AIAgent.Cast(stopUtility.GetOwner());
+				if (stopAgent)
+					KK_AgentMove.Halt(stopAgent);
+			}
+			HoldForHeal(body);
+			if (SCR_BaseGameMode.KK_LogEnabled())
+				PrintFormat("KK: Heal cover done (%1m) for %2", flat.Length().ToString(1, 1), body);
+			return true;
 		}
 
 		ReleaseEngageFeet(body);
@@ -4831,6 +4843,16 @@ class KK_GarrisonHold
 
 			if (now - s_HealWaitSince.Get(body) > 3000)
 			{
+				if (SCR_BaseGameMode.KK_LogEnabled())
+					PrintFormat(
+						"KK: Heal backoff (busy-wait) raised=%1 ads=%2 chg=%3 rld=%4 spr=%5 use=%6",
+						controller.IsWeaponRaised(),
+						controller.IsWeaponADS(),
+						controller.IsChangingItem(),
+						controller.IsReloading(),
+						controller.IsSprinting(),
+						controller.IsUsingItem()
+					);
 				BackOffHeal(body, now, 5000);
 				return;
 			}
@@ -4857,6 +4879,8 @@ class KK_GarrisonHold
 
 			if (fails >= 3)
 			{
+				if (SCR_BaseGameMode.KK_LogEnabled())
+					PrintFormat("KK: Heal backoff (start-failed) for %1", body);
 				BackOffHeal(body, now, 5000);
 				return;
 			}
@@ -5837,6 +5861,14 @@ class KK_GarrisonHold
 
 			EndEngageEpisode(body, false);
 			ReleasePerceivedEnemy(body);
+			return;
+		}
+
+		if (IsCoverScramble(body))
+		{
+			SetFireWanted(body, false);
+			SetEngageStop(body, false);
+			ReleasePerceivedEnemy(body, false);
 			return;
 		}
 
