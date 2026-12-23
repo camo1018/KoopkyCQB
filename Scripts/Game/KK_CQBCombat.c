@@ -909,6 +909,11 @@ class KK_GarrisonHold
 	// Running to contact cover. Engage does not plant him in the open.
 	// A clear lane does not end this. Reaching the spot does.
 	protected static ref set<IEntity> s_CoverScramble = new set<IEntity>();
+	// Bodies that just broke out of a cover sprint for close contact and are
+	// raising their rifle for the first shot.
+	protected static ref map<IEntity, float> s_CloseTransition = new map<IEntity, float>();
+	protected static ref array<IEntity> s_ClosePollBodies = {};
+	protected static bool s_bCloseContactPumping;
 	// World time the projectile lane to that man first failed. Cleared when
 	// a round can get there, or when he leaves the spot.
 	protected static ref map<IEntity, float> s_LaneBlockedAt =
@@ -5670,6 +5675,7 @@ class KK_GarrisonHold
 		s_AttackGather.Remove(body);
 		s_CoverShift.RemoveItem(body);
 		s_CoverScramble.RemoveItem(body);
+		s_CloseTransition.Remove(body);
 		s_ContactPlant.RemoveItem(body);
 		s_LaneBlockedAt.Remove(body);
 		s_HitBy.Remove(body);
@@ -5788,14 +5794,23 @@ class KK_GarrisonHold
 		vector closeAim;
 		if (SpottedWithinAttackClose(body, closeEnemy, closeAim))
 		{
+			bool wasSprinting = IsCoverScramble(body) || IsBoundSprint(body);
 			SetCoverScramble(body, false);
 			SetCoverShift(body, false);
 			SetCoverApproach(body, false);
 			SetBoundSprint(body, false);
 			LockSprintMove(body, false);
+			HaltBodyMove(body);
 			if (!EngageHoldActive(body, now))
 				BeginEngageHold(body, now, Math.Max(EngageInitialMs(), EngageRepeatMs()));
+			NoteOrderedSpeed(body, EMovementType.IDLE);
 			PlantForContact(body);
+			if (wasSprinting)
+			{
+				RaiseAfterSprint(body);
+				s_CloseTransition.Set(body, now);
+				EnsureCloseContactPump();
+			}
 			RememberEngageAim(body, closeAim);
 			HoldEngageShot(body, closeEnemy, closeAim);
 			return;
@@ -5814,10 +5829,18 @@ class KK_GarrisonHold
 			}
 
 			SetCoverScramble(body, false);
+			SetCoverShift(body, false);
+			SetCoverApproach(body, false);
 			SetBoundSprint(body, false);
+			LockSprintMove(body, false);
+			HaltBodyMove(body);
 			if (!EngageHoldActive(body, now))
 				BeginEngageHold(body, now, Math.Max(EngageInitialMs(), EngageRepeatMs()));
-			SetEngageStop(body, true);
+			NoteOrderedSpeed(body, EMovementType.IDLE);
+			PlantForContact(body);
+			RaiseAfterSprint(body);
+			s_CloseTransition.Set(body, now);
+			EnsureCloseContactPump();
 			HoldEngageShot(body, enemy, aim);
 			return;
 		}
@@ -6537,6 +6560,7 @@ class KK_GarrisonHold
 		PlantForContact(body);
 		NoteOrderedSpeed(body, EMovementType.IDLE);
 		SyncFeet(body);
+		RaiseAfterSprint(body);
 	}
 
 	// Flat distance to a living enemy, or to the aim point when the body is gone.
@@ -6682,9 +6706,119 @@ class KK_GarrisonHold
 			return;
 
 		if (scrambling)
+		{
 			s_CoverScramble.Insert(body);
+			EnsureCloseContactPump();
+		}
 		else
 			s_CoverScramble.RemoveItem(body);
+	}
+
+	protected static void HaltBodyMove(IEntity body)
+	{
+		if (!body)
+			return;
+
+		AIControlComponent control = AIControlComponent.Cast(
+			body.FindComponent(AIControlComponent)
+		);
+		if (!control)
+			return;
+
+		AIAgent agent = control.GetAIAgent();
+		if (agent)
+			KK_AgentMove.Halt(agent);
+	}
+
+	protected static void EnsureCloseContactPump()
+	{
+		if (s_bCloseContactPumping || !GetGame())
+			return;
+
+		s_bCloseContactPumping = true;
+		GetGame().GetCallqueue().CallLater(CloseContactPump, 50, false);
+	}
+
+	static void CloseContactPump()
+	{
+		if (
+			!GetGame() ||
+			(s_CoverScramble.Count() == 0 && s_CloseTransition.Count() == 0)
+		)
+		{
+			s_bCloseContactPumping = false;
+			return;
+		}
+
+		float now = WorldTime();
+
+		s_ClosePollBodies.Clear();
+		foreach (IEntity scrambling : s_CoverScramble)
+			s_ClosePollBodies.Insert(scrambling);
+
+		foreach (IEntity body : s_ClosePollBodies)
+		{
+			if (!body || !IsAttackSearch(body) || IsDown(body))
+			{
+				s_CoverScramble.RemoveItem(body);
+				continue;
+			}
+
+			if (CannotShoot(body))
+				continue;
+
+			IEntity closeEnemy;
+			vector closeAim;
+			if (!SpottedWithinAttackClose(body, closeEnemy, closeAim))
+				continue;
+
+			SetCoverScramble(body, false);
+			SetCoverShift(body, false);
+			SetCoverApproach(body, false);
+			SetBoundSprint(body, false);
+			LockSprintMove(body, false);
+			HaltBodyMove(body);
+			if (!EngageHoldActive(body, now))
+				BeginEngageHold(body, now, Math.Max(EngageInitialMs(), EngageRepeatMs()));
+			NoteOrderedSpeed(body, EMovementType.IDLE);
+			PlantForContact(body);
+			RaiseAfterSprint(body);
+			RememberEngageAim(body, closeAim);
+			HoldEngageShot(body, closeEnemy, closeAim);
+			s_CloseTransition.Set(body, now);
+		}
+
+		s_ClosePollBodies.Clear();
+		for (int i = 0; i < s_CloseTransition.Count(); i++)
+			s_ClosePollBodies.Insert(s_CloseTransition.GetKey(i));
+
+		foreach (IEntity body : s_ClosePollBodies)
+		{
+			if (!body || !IsAttackSearch(body) || IsDown(body) || CannotShoot(body))
+			{
+				s_CloseTransition.Remove(body);
+				continue;
+			}
+
+			float startedAt = s_CloseTransition.Get(body);
+			if (now - startedAt >= 1500)
+			{
+				s_CloseTransition.Remove(body);
+				continue;
+			}
+
+			PressPerceivedEnemy(body);
+			if (s_MoveFiring.Contains(body))
+				s_CloseTransition.Remove(body);
+		}
+
+		if (s_CoverScramble.Count() == 0 && s_CloseTransition.Count() == 0)
+		{
+			s_bCloseContactPumping = false;
+			return;
+		}
+
+		GetGame().GetCallqueue().CallLater(CloseContactPump, 50, false);
 	}
 
 	static bool IsCoverScramble(IEntity soldier)

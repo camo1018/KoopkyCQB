@@ -4347,6 +4347,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			// A wall gets a crouch. Open ground gets prone, unless that
 			// low line cannot reach the threat and a standing one can.
 			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.SetCoverShift(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, false);
 			KK_GarrisonHold.SetPinned(body, true);
 			m_CoverRotating.RemoveItem(agent);
@@ -4386,6 +4387,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (shootFirst)
 		{
 			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.SetCoverShift(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, false);
 			KK_GarrisonHold.SetBoundSprint(body, false);
 			KK_GarrisonHold.LockSprintMove(body, false);
@@ -4395,6 +4397,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.PlantForContact(body);
 			ApplyWeaponForSpeed(agent, EMovementType.IDLE);
 			KK_GarrisonHold.RaiseAfterSprint(agent);
+			KK_GarrisonHold.PressPerceivedEnemy(agent);
 			return true;
 		}
 
@@ -4404,6 +4407,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (nearCover)
 		{
 			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.SetCoverShift(body, false);
 			KK_GarrisonHold.ClearSprintLook(body);
 			KK_GarrisonHold.LockSprintMove(body, false);
 			KK_GarrisonHold.ReleaseEngageFeet(agent);
@@ -4413,8 +4417,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			ApplyWeaponForSpeed(agent, EMovementType.RUN);
 			KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
 		}
-		else
+		else if (MoveBehaviorActive(agent) && FlatSpeed(agent) > 0.4)
 		{
+			KK_GarrisonHold.SetCoverShift(body, false);
 			KK_GarrisonHold.SetCoverScramble(body, true);
 			KK_GarrisonHold.LockSprintMove(body, true);
 			KK_GarrisonHold.ReleaseEngageFeet(agent);
@@ -4426,19 +4431,29 @@ class KK_AttackActivity : SCR_AIActivityBase
 			// not only when the order is reissued.
 			KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
 			KK_GarrisonHold.ReleaseCombatAim(agent);
-			if (MoveBehaviorActive(agent))
-				ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
-			else
-			{
-				KK_GarrisonHold.SetBoundSprint(agent, true);
-				KK_GarrisonHold.SetAdvancing(agent, false);
-			}
+			ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
 			// Drop any stored enemy/path/sprint look so AI navigation controls
 			// facing along the navmesh path to cover.
 			KK_GarrisonHold.ClearPathLook(body);
 			KK_GarrisonHold.ClearSprintLook(body);
 			CancelLook(agent);
 			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
+		}
+		else
+		{
+			// While waiting for the move behavior and pathfinding to start
+			// moving him toward cover, keep his rifle up and let him shoot
+			// enemies without locking his feet.
+			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.SetCoverShift(body, true);
+			KK_GarrisonHold.LockSprintMove(body, false);
+			KK_GarrisonHold.ReleaseEngageFeet(agent);
+			KK_GarrisonHold.SetPinned(body, false);
+			KK_GarrisonHold.SetCoverApproach(body, true);
+			SetContactStance(agent, ECharacterStance.STAND);
+			ApplyWeaponForSpeed(agent, EMovementType.RUN);
+			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
+			KK_GarrisonHold.PressPerceivedEnemy(agent);
 		}
 
 		bool due = !ordered ||
