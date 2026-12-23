@@ -4721,6 +4721,8 @@ class KK_GarrisonHold
 		ReleaseEngageFeet(body);
 		ReleaseHealHold(body);
 		SetPinned(body, false);
+		EndEngageEpisode(body, false);
+		ReleasePerceivedEnemy(body);
 
 		float since = KK_AgentMove.REISSUE_INTERVAL_MS;
 		if (s_AttackHealAt.Contains(body))
@@ -4744,6 +4746,9 @@ class KK_GarrisonHold
 		if (!agent)
 			return true;
 
+		if (!same || stopped)
+			KK_AgentMove.Halt(agent);
+
 		SCR_AIMessage_Move message = SCR_AIMessage_Move.Create(
 			null,
 			goal,
@@ -4751,7 +4756,7 @@ class KK_GarrisonHold
 			false,
 			null
 		);
-		message.m_fPriorityLevel = KK_AgentMove.EnterBuildingPriorityLevel();
+		message.m_fPriorityLevel = KK_AgentMove.AbsolutePriorityLevel();
 		message.SetReceiver(agent);
 		utility.m_Mailbox.RequestBroadcast(message, agent);
 
