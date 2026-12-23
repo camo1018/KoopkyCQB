@@ -4333,11 +4333,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 				KK_GarrisonHold.SetBoundSprint(agent, true);
 				KK_GarrisonHold.SetAdvancing(agent, false);
 			}
-			// Point the initial sprint facing toward the cover spot until
-			// velocity takes over, and drop any stored enemy/path look so AI
-			// navigation controls facing along the navmesh path to cover.
+			// Drop any stored enemy/path/sprint look so AI navigation controls
+			// facing along the navmesh path to cover.
 			KK_GarrisonHold.ClearPathLook(body);
-			KK_GarrisonHold.SetSprintLook(body, spot + Vector(0, 1.6, 0));
+			KK_GarrisonHold.ClearSprintLook(body);
 			CancelLook(agent);
 			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
 		}
