@@ -7049,7 +7049,12 @@ class KK_GarrisonHold
 		}
 
 		vector goal;
-		if (!AttackReloadCover(body, goal))
+		bool same = s_AttackReloadGoal.Contains(body);
+		if (same)
+		{
+			goal = s_AttackReloadGoal.Get(body);
+		}
+		else if (!AttackReloadCover(body, goal))
 		{
 			s_AttackReloadGoal.Remove(body);
 			s_AttackReloadAt.Remove(body);
@@ -7067,9 +7072,6 @@ class KK_GarrisonHold
 		SetPinned(body, false);
 
 		float now = WorldTime();
-		bool same =
-			s_AttackReloadGoal.Contains(body) &&
-			vector.Distance(s_AttackReloadGoal.Get(body), goal) < 1;
 		float since = KK_AgentMove.REISSUE_INTERVAL_MS;
 		if (s_AttackReloadAt.Contains(body))
 			since = now - s_AttackReloadAt.Get(body);
