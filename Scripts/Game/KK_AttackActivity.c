@@ -1300,11 +1300,18 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (mover.m_fBestGoalDist < 0)
 			mover.m_fBestGoalDist = goalDist;
 
+		vector pathGoal = mover.m_vGoal;
+		vector axis;
+		vector right;
+		if (BuildAxis(axis, right))
+			pathGoal = mover.m_vGoal + (right * MemberSide(pair, agent));
+
 		float pathLeft;
 		float nextBest;
 		bool pathProgressed;
 		bool havePath = KK_AgentMove.NotePathProgress(
 			agent,
+			pathGoal,
 			mover.m_fBestPathDist,
 			1.2,
 			pathLeft,
@@ -1312,7 +1319,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 			pathProgressed
 		);
 		if (havePath)
+		{
 			mover.m_fBestPathDist = nextBest;
+			if (goalDist < mover.m_fBestGoalDist)
+				mover.m_fBestGoalDist = goalDist;
+		}
 
 		// With a path, progress is the route getting shorter. The straight
 		// line is only the fallback before that path is published.
@@ -7431,6 +7442,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		{
 			mover.m_vStillPosition = body.GetOrigin();
 			mover.m_fStillSince = now;
+			mover.m_fBestGoalDist = FlatDistance(body.GetOrigin(), mover.m_vGoal);
+			mover.m_fBestPathDist = -1;
 		}
 
 		if (mover.m_bPaused && m_fEvalDt > 0)

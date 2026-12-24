@@ -30,6 +30,10 @@ class KK_AgentMove
 	protected static const float OBSTACLE_LANDING = 1.35;
 
 	protected static ref TraceParam s_ObstacleTrace;
+	protected static ref map<AIAgent, int> s_PathCount =
+		new map<AIAgent, int>();
+	protected static ref map<AIAgent, vector> s_PathEnd =
+		new map<AIAgent, vector>();
 
 	// MoveIndividually adds the priority level to its base of 58.
 	// Attack-high is the emergent-threat attack, at 120 plus player level.
@@ -257,15 +261,32 @@ class KK_AgentMove
 		return climb.GetState() != ClimbStates.STATE_FINISH;
 	}
 
+	// The path ends on the point Issue sent, which can sit a short navmesh
+	// snap off the tracked goal. A leftover path to the last goal misses both.
+	protected static const float PATH_END_SLACK = 2.0;
+	protected static const float PATH_SAME_END = 0.5;
+
 	// Meters left on the move he is walking. A route around a wall is
 	// longer than the straight line, and that length still falls while
-	// he follows it.
-	static bool PathRemaining(notnull AIAgent agent, out float remaining)
+	// he follows it. Height is kept, so a stair and the floor above it
+	// stay two different legs.
+	static bool PathRemaining(
+		notnull AIAgent agent,
+		vector goal,
+		out float remaining,
+		out int pathCount,
+		out vector pathEnd)
 	{
 		remaining = 0;
+		pathCount = 0;
+		pathEnd = vector.Zero;
 		IEntity body = agent.GetControlledEntity();
 		if (!body)
+		{
+			s_PathCount.Remove(agent);
+			s_PathEnd.Remove(agent);
 			return false;
+		}
 
 		AIBaseMovementComponent movement = agent.GetMovementComponent();
 		if (!movement)
@@ -277,10 +298,15 @@ class KK_AgentMove
 		if (count == 0)
 			return false;
 
+		pathCount = count;
+		pathEnd = path.Get(count - 1);
+		if (!PathEndsAtGoal(agent, body, goal, pathEnd))
+			return false;
+
 		vector origin = body.GetOrigin();
 		if (count == 1)
 		{
-			remaining = FlatPathDistance(origin, path.Get(0));
+			remaining = vector.Distance(origin, path.Get(0));
 			return true;
 		}
 
@@ -292,12 +318,17 @@ class KK_AgentMove
 			vector a = path.Get(i);
 			vector b = path.Get(i + 1);
 			float abx = b[0] - a[0];
+			float aby = b[1] - a[1];
 			float abz = b[2] - a[2];
-			float lenSq = (abx * abx) + (abz * abz);
+			float lenSq = (abx * abx) + (aby * aby) + (abz * abz);
 			float t = 0;
 			if (lenSq > 0.0001)
 			{
-				t = (((origin[0] - a[0]) * abx) + ((origin[2] - a[2]) * abz)) / lenSq;
+				t = (
+					((origin[0] - a[0]) * abx) +
+					((origin[1] - a[1]) * aby) +
+					((origin[2] - a[2]) * abz)
+				) / lenSq;
 				if (t < 0)
 					t = 0;
 				else if (t > 1)
@@ -305,10 +336,12 @@ class KK_AgentMove
 			}
 
 			float px = a[0] + (abx * t);
+			float py = a[1] + (aby * t);
 			float pz = a[2] + (abz * t);
 			float dx = origin[0] - px;
+			float dy = origin[1] - py;
 			float dz = origin[2] - pz;
-			float distSq = (dx * dx) + (dz * dz);
+			float distSq = (dx * dx) + (dy * dy) + (dz * dz);
 			if (bestDistSq < 0 || distSq < bestDistSq)
 			{
 				bestDistSq = distSq;
@@ -320,26 +353,47 @@ class KK_AgentMove
 		vector start = path.Get(bestSeg);
 		vector finish = path.Get(bestSeg + 1);
 		vector closest = start + ((finish - start) * bestT);
-		remaining = FlatPathDistance(origin, closest);
-		remaining = remaining + FlatPathDistance(closest, finish);
+		remaining = vector.Distance(origin, closest);
+		remaining = remaining + vector.Distance(closest, finish);
 		for (int j = bestSeg + 1; j < count - 1; j++)
-			remaining = remaining + FlatPathDistance(path.Get(j), path.Get(j + 1));
+			remaining = remaining + vector.Distance(path.Get(j), path.Get(j + 1));
 
 		return true;
 	}
 
-	protected static float FlatPathDistance(vector from, vector to)
+	protected static bool PathEndsAtGoal(
+		notnull AIAgent agent,
+		notnull IEntity body,
+		vector goal,
+		vector pathEnd)
 	{
-		vector delta = to - from;
-		delta[1] = 0;
-		return delta.Length();
+		if (vector.Distance(pathEnd, goal) <= PATH_END_SLACK)
+			return true;
+
+		SCR_AIGroup group = SCR_AIGroup.Cast(agent.GetParentGroup());
+		vector issued = PastObstacle(group, body, goal);
+		return vector.Distance(pathEnd, issued) <= PATH_END_SLACK;
 	}
 
-	// True when the soldier has a path. progressed means the meters left
-	// on that path have fallen by improveBy. A new route that is longer
-	// than the last baseline becomes the new baseline.
+	protected static bool SamePath(notnull AIAgent agent, int pathCount, vector pathEnd)
+	{
+		if (!s_PathCount.Contains(agent) || !s_PathEnd.Contains(agent))
+			return false;
+
+		if (s_PathCount.Get(agent) != pathCount)
+			return false;
+
+		return vector.Distance(s_PathEnd.Get(agent), pathEnd) <= PATH_SAME_END;
+	}
+
+	// True when the soldier has a path to this goal. progressed means the
+	// meters left on that same path have fallen by improveBy. A new route
+	// becomes the baseline and is not progress by itself, so a flicker
+	// between two routes cannot fake a shorter path. A new goal starts
+	// the baseline over.
 	static bool NotePathProgress(
 		notnull AIAgent agent,
+		vector goal,
 		float bestPathDist,
 		float improveBy,
 		out float pathLeft,
@@ -349,10 +403,16 @@ class KK_AgentMove
 		pathLeft = 0;
 		nextBest = bestPathDist;
 		progressed = false;
-		if (!PathRemaining(agent, pathLeft))
+		int pathCount;
+		vector pathEnd;
+		if (!PathRemaining(agent, goal, pathLeft, pathCount, pathEnd))
 			return false;
 
-		if (bestPathDist < 0 || pathLeft > bestPathDist + 2)
+		bool samePath = bestPathDist >= 0 && SamePath(agent, pathCount, pathEnd);
+		s_PathCount.Set(agent, pathCount);
+		s_PathEnd.Set(agent, pathEnd);
+
+		if (bestPathDist < 0 || !samePath)
 			nextBest = pathLeft;
 		else if (pathLeft < bestPathDist - improveBy)
 		{

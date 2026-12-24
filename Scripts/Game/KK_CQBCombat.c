@@ -3503,6 +3503,7 @@ class KK_GarrisonHold
 		{
 			havePath = KK_AgentMove.NotePathProgress(
 				agent,
+				s_ReloadDash.Get(body),
 				bestPath,
 				0.25,
 				pathLeft,
@@ -3515,6 +3516,8 @@ class KK_GarrisonHold
 		{
 			s_SprintPathDist.Set(body, nextBest);
 			improved = pathProgressed;
+			if (!s_SprintDist.Contains(body) || dist < s_SprintDist.Get(body))
+				s_SprintDist.Set(body, dist);
 		}
 		else
 		{

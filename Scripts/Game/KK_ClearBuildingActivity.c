@@ -20,6 +20,8 @@ class KK_InteriorAgentAssignment
 	bool m_bHadContact;
 	bool m_bInsidePush;
 	bool m_bHealHeld;
+	bool m_bPassageStep;
+	vector m_vPassageGoal;
 	bool m_bPlanted;
 	float m_fPlantUntil;
 	float m_fContactSeenAt;
@@ -595,6 +597,11 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 					assignment.m_bWeaponUp = false;
 					assignment.m_fStillSince = currentTime;
 					assignment.m_fStartedAt = currentTime;
+					assignment.m_fBestDistance = vector.Distance(
+						assignment.m_Agent.GetControlledEntity().GetOrigin(),
+						AssignmentMoveGoal(assignment)
+					);
+					assignment.m_fBestPathDist = -1;
 					KK_GarrisonHold.ReleaseHealHold(assignment.m_Agent);
 					IssueMoveOrder(
 						assignment.m_Agent,
@@ -626,6 +633,11 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 					assignment.m_bInsidePush = false;
 					assignment.m_fStillSince = currentTime;
 					assignment.m_fStartedAt = currentTime;
+					assignment.m_fBestDistance = vector.Distance(
+						assignment.m_Agent.GetControlledEntity().GetOrigin(),
+						AssignmentMoveGoal(assignment)
+					);
+					assignment.m_fBestPathDist = -1;
 					KK_GarrisonHold.ReleaseLatentCombat(
 						assignment.m_Agent.GetControlledEntity()
 					);
@@ -640,6 +652,11 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 				{
 					assignment.m_fStillSince = currentTime;
 					assignment.m_fStartedAt = currentTime;
+					assignment.m_fBestDistance = vector.Distance(
+						assignment.m_Agent.GetControlledEntity().GetOrigin(),
+						AssignmentMoveGoal(assignment)
+					);
+					assignment.m_fBestPathDist = -1;
 					IssueMoveOrder(
 						assignment.m_Agent,
 						AssignmentMoveGoal(assignment),
@@ -732,6 +749,11 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 				if (assignment.m_bReloadMove && !reloadMove && !planting)
 				{
 					assignment.m_fLastOrderAt = currentTime;
+					assignment.m_fBestDistance = vector.Distance(
+						unitPosition,
+						AssignmentMoveGoal(assignment)
+					);
+					assignment.m_fBestPathDist = -1;
 					IssueMoveOrder(
 						assignment.m_Agent,
 						AssignmentMoveGoal(assignment)
@@ -819,39 +841,86 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 					assignment.m_bFacingApplied = false;
 				}
 
-				float pathLeft;
-				float nextBest;
-				bool pathProgressed;
-				bool havePath = false;
-				if (assignment.m_Agent)
+				bool passageOverride =
+					havePassage &&
+					passageOrder &&
+					passageOrder.m_bOverride;
+				bool passageHoldNow =
+					havePassage &&
+					passageOrder &&
+					passageOrder.m_bHoldTimers;
+				bool passageGoalMoved =
+					passageOverride &&
+					assignment.m_bPassageStep &&
+					vector.Distance(
+						assignment.m_vPassageGoal,
+						passageOrder.m_vMoveTo
+					) > 0.5;
+				if (assignment.m_bPassageStep != passageOverride || passageGoalMoved)
 				{
-					havePath = KK_AgentMove.NotePathProgress(
-						assignment.m_Agent,
-						assignment.m_fBestPathDist,
-						PROGRESS_DISTANCE,
-						pathLeft,
-						nextBest,
-						pathProgressed
-					);
+					assignment.m_fBestPathDist = -1;
+					if (passageOverride)
+					{
+						assignment.m_vPassageGoal = passageOrder.m_vMoveTo;
+						assignment.m_fBestDistance = vector.Distance(
+							unitPosition,
+							passageOrder.m_vMoveTo
+						);
+					}
+					else
+						assignment.m_fBestDistance = distanceToTarget;
+				}
+				assignment.m_bPassageStep = passageOverride;
+
+				vector progressGoal = moveGoal;
+				float progressDist = distanceToTarget;
+				if (passageOverride)
+				{
+					progressGoal = passageOrder.m_vMoveTo;
+					progressDist = vector.Distance(unitPosition, progressGoal);
 				}
 
-				if (havePath)
+				if (passageHoldNow && !passageOverride)
+					assignment.m_fBestPathDist = -1;
+				else
 				{
-					assignment.m_fBestPathDist = nextBest;
-					if (pathProgressed)
+					float pathLeft;
+					float nextBest;
+					bool pathProgressed;
+					bool havePath = false;
+					if (assignment.m_Agent)
 					{
+						havePath = KK_AgentMove.NotePathProgress(
+							assignment.m_Agent,
+							progressGoal,
+							assignment.m_fBestPathDist,
+							PROGRESS_DISTANCE,
+							pathLeft,
+							nextBest,
+							pathProgressed
+						);
+					}
+
+					if (havePath)
+					{
+						assignment.m_fBestPathDist = nextBest;
+						if (progressDist < assignment.m_fBestDistance)
+							assignment.m_fBestDistance = progressDist;
+						if (pathProgressed)
+						{
+							assignment.m_fStillSince = currentTime;
+							assignment.m_fStartedAt = currentTime;
+						}
+					}
+					else if (
+						progressDist + PROGRESS_DISTANCE <
+						assignment.m_fBestDistance
+					)
+					{
+						assignment.m_fBestDistance = progressDist;
 						assignment.m_fStillSince = currentTime;
 						assignment.m_fStartedAt = currentTime;
 					}
-				}
-				else if (
-					distanceToTarget + PROGRESS_DISTANCE <
-					assignment.m_fBestDistance
-				)
-				{
-					assignment.m_fBestDistance = distanceToTarget;
-					assignment.m_fStillSince = currentTime;
-					assignment.m_fStartedAt = currentTime;
 				}
 
 				if (
@@ -2766,6 +2835,10 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 			assignment.m_aRouteGoals
 		);
 		assignment.m_iRouteIndex = 0;
+		assignment.m_fBestDistance = vector.Distance(
+			origin,
+			AssignmentMoveGoal(assignment)
+		);
 
 		m_aAssignments.Insert(assignment);
 		KK_GarrisonHold.NoteOrderSoldier(agent);
@@ -2806,6 +2879,10 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 			assignment.m_aRouteGoals
 		);
 		assignment.m_iRouteIndex = 0;
+		assignment.m_fBestDistance = vector.Distance(
+			origin,
+			AssignmentMoveGoal(assignment)
+		);
 
 		m_aAssignments.Insert(assignment);
 		KK_GarrisonHold.NoteOrderSoldier(agent);
@@ -2909,10 +2986,6 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 		assignment.m_fLastTimerUpdate = currentTime;
 		assignment.m_fLastOrderAt = currentTime;
 		assignment.m_vStillPosition = origin;
-		assignment.m_fBestDistance = vector.Distance(
-			origin,
-			target.m_vPosition
-		);
 		assignment.m_fBestPathDist = -1;
 		assignment.m_DoorEntity = null;
 		KK_AuthoredRouteHelper.BuildGoals(
@@ -2922,6 +2995,10 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 			assignment.m_aRouteGoals
 		);
 		assignment.m_iRouteIndex = 0;
+		assignment.m_fBestDistance = vector.Distance(
+			origin,
+			AssignmentMoveGoal(assignment)
+		);
 		IssueMoveOrder(assignment.m_Agent, AssignmentMoveGoal(assignment));
 
 		if (SCR_BaseGameMode.KK_LogEnabled())
