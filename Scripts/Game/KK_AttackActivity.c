@@ -435,7 +435,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				continue;
 
 			foreach (AIAgent healAgent : healPair.m_aAgents)
-				KK_GarrisonHold.SetAttackHealOpen(healAgent, !contact);
+				KK_GarrisonHold.SetAttackHealOpen(healAgent, AttackHealReady(healAgent));
 		}
 		if (!medic || contact)
 			EndTreatment(contact);
@@ -1058,7 +1058,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (ServingTreatment(agent))
 			return;
 
-		if (HoldSelfHeal(agent, mover, now))
+		if (HoldHealOrCover(agent, mover, now))
 			return;
 
 		// Only this pair. Another pair in the fight does not stop his step.
@@ -1171,7 +1171,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!body)
 			return;
 
-		if (HoldSelfHeal(agent, mover, now))
+		if (HoldHealOrCover(agent, mover, now))
 			return;
 
 		if (mover.m_bDeviationHold)
@@ -1275,7 +1275,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		if (HoldSelfHeal(agent, mover, now))
+		if (HoldHealOrCover(agent, mover, now))
 			return;
 
 		if (AgentDoor(agent, mover.m_vGoal))
@@ -1525,7 +1525,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		if (HoldSelfHeal(agent, mover, now))
+		if (HoldHealOrCover(agent, mover, now))
 			return;
 
 		if (KK_AgentMove.CrossingObstacle(agent))
@@ -1663,6 +1663,32 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!waiting)
 			return false;
 
+		KK_AgentMove.SetWantedSpeed(agent, EMovementType.WALK);
+		ApplyWeaponForSpeed(agent, EMovementType.WALK);
+		return true;
+	}
+
+	// A cover run still has to open a closed door on the way to the spot.
+	protected bool OpenCoverDoor(notnull AIAgent agent, vector spot)
+	{
+		IEntity body = agent.GetControlledEntity();
+		if (!body)
+			return false;
+
+		IEntity door;
+		if (m_mDoors.Contains(agent))
+			door = m_mDoors.Get(agent);
+
+		bool waiting = KK_DoorAssist.Handle(agent, spot, door);
+		m_mDoors.Set(agent, door);
+		if (!waiting)
+			return false;
+
+		KK_GarrisonHold.SetCoverScramble(body, false);
+		KK_GarrisonHold.SetCoverSnap(body, false);
+		KK_GarrisonHold.SetBoundSprint(body, false);
+		KK_GarrisonHold.LockSprintMove(body, false);
+		KK_GarrisonHold.SetCoverApproach(body, true);
 		KK_AgentMove.SetWantedSpeed(agent, EMovementType.WALK);
 		ApplyWeaponForSpeed(agent, EMovementType.WALK);
 		return true;
@@ -1981,7 +2007,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
-			if (HoldSelfHeal(agent, MoverFor(agent), now))
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
 			if (m_mSettledAt.Contains(agent))
@@ -2079,7 +2105,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!agent || IsReleased(agent) || KK_GarrisonHold.IsBoundSprint(agent))
 				continue;
 
-			if (HoldSelfHeal(agent, MoverFor(agent), now))
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
 			IEntity body = agent.GetControlledEntity();
@@ -2772,7 +2798,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
-			if (HoldSelfHeal(agent, MoverFor(agent), now))
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
 			if (PairEngaging(pair))
@@ -2847,7 +2873,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
-			if (HoldSelfHeal(agent, MoverFor(agent), now))
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
 			KK_AgentMove.SetWantedSpeed(agent, speed);
@@ -3310,14 +3336,36 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!controller.IsWeaponRaised())
 			return false;
 
-		if (controller.GetWeaponObstructedState() == 0)
+		if (!WeaponObstructionAtLeast(body, EWeaponObstructedState.SLIGHTLY_OBSTRUCTED))
 			return false;
 
 		m_BarrelStand.Insert(agent);
 		return true;
 	}
 
-	// Raised weapon is physically in nearby cover/wall geometry, so he cannot shoot.
+	// True when the raised weapon is at least this obstructed. Clear and
+	// invalid tests do not count.
+	protected bool WeaponObstructionAtLeast(IEntity body, EWeaponObstructedState minState)
+	{
+		if (!body)
+			return false;
+
+		CharacterControllerComponent controller =
+			CharacterControllerComponent.Cast(
+				body.FindComponent(CharacterControllerComponent)
+			);
+		if (!controller)
+			return false;
+
+		EWeaponObstructedState state = controller.GetWeaponObstructedState();
+		if (state == EWeaponObstructedState.INVALID || state == EWeaponObstructedState.UNOBSTRUCTED)
+			return false;
+
+		return state >= minState;
+	}
+
+	// Raised weapon is fully in nearby cover/wall geometry, so he cannot shoot.
+	// Slight and significant obstruction can still fire, and those stay on the spot.
 	protected bool WeaponBarrelObstructed(IEntity body)
 	{
 		if (!body)
@@ -3333,7 +3381,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!controller.IsWeaponRaised() || controller.IsReloading() || controller.IsChangingItem())
 			return false;
 
-		return controller.GetWeaponObstructedState() != 0;
+		return controller.GetWeaponObstructedState() == EWeaponObstructedState.FULLY_OBSTRUCTED_CANT_FIRE;
 	}
 
 	// True when standing with a raised weapon is still physically obstructed
@@ -4077,7 +4125,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
-			if (HoldSelfHeal(agent, MoverFor(agent), now))
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
 			// Engage planted him. That stop is not an arrival on the slot.
@@ -4485,7 +4533,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!CanFight(agent) || ServingTreatment(agent) || IsReleased(agent))
 				continue;
 
-			if (HoldSelfHeal(agent, MoverFor(agent), now))
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
 			IEntity body = agent.GetControlledEntity();
@@ -4835,7 +4883,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
-			if (HoldSelfHeal(agent, MoverFor(agent), now))
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
 			UseCoverHold(agent, now);
@@ -5472,6 +5520,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			// Keep the cover move queued so the route can finish while he shoots.
 			if (have)
 			{
+				if (OpenCoverDoor(agent, spot))
+					return true;
+
 				KK_GarrisonHold.SetCoverSprintGoal(body, spot);
 				vector shootGoal = KK_AgentMove.PastObstacle(m_Group, body, spot);
 				KK_GarrisonHold.SetCoverMoveGoal(body, shootGoal);
@@ -5767,12 +5818,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				KK_GarrisonHold.PressPerceivedEnemy(agent);
 				KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
 
-				IEntity pathDoor;
-				if (m_mDoors.Contains(agent))
-					pathDoor = m_mDoors.Get(agent);
-				bool pathDoorWait = KK_DoorAssist.Handle(agent, spot, pathDoor);
-				m_mDoors.Set(agent, pathDoor);
-				if (pathDoorWait)
+				if (OpenCoverDoor(agent, spot))
 					return true;
 
 				bool sameSpot =
@@ -5881,21 +5927,15 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
 		}
 
+		if (OpenCoverDoor(agent, spot))
+			return true;
+
 		bool modeFlipped = wasScramble != KK_GarrisonHold.IsCoverScramble(body);
 		bool stalledOrIdle = !MoveBehaviorActive(agent) || FlatSpeed(agent) <= 0.25;
 		bool due = !ordered ||
 			modeFlipped ||
 			(stalledOrIdle && now - m_mContactOrder.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS);
 		if (!due)
-			return true;
-
-		IEntity door;
-		if (m_mDoors.Contains(agent))
-			door = m_mDoors.Get(agent);
-
-		bool waiting = KK_DoorAssist.Handle(agent, spot, door);
-		m_mDoors.Set(agent, door);
-		if (waiting)
 			return true;
 
 		vector moveGoal = KK_AgentMove.PastObstacle(m_Group, body, spot);
@@ -7410,6 +7450,87 @@ class KK_AttackActivity : SCR_AIActivityBase
 		clocks.Set(agent, clocks.Get(agent) + m_fEvalDt);
 	}
 
+	// Hurt, able to heal, and in a fight. Cover first, unless a close
+	// enemy still has to be dealt with. The heal itself waits until he
+	// is on that cover.
+	protected bool HoldHealOrCover(AIAgent agent, KK_AttackMover mover, float now)
+	{
+		if (HoldSelfHeal(agent, mover, now))
+			return true;
+
+		return SeekHealCover(agent, now);
+	}
+
+	protected bool SeekHealCover(AIAgent agent, float now)
+	{
+		if (!agent || !agent.GetControlledEntity())
+			return false;
+
+		if (KK_GarrisonHold.HealGesturePlaying(agent))
+			return false;
+
+		if (!KK_GarrisonHold.CanSelfHeal(agent))
+			return false;
+
+		IEntity body = agent.GetControlledEntity();
+		IEntity closeEnemy;
+		vector closeAim;
+		if (KK_GarrisonHold.SpottedWithinAttackClose(body, closeEnemy, closeAim))
+			return false;
+
+		if (!SoldierContact(agent) && !SquadContactOpen())
+			return false;
+
+		if (AtContactCover(agent))
+			return false;
+
+		if (!HoldContactCover(agent, now))
+			UseCoverHold(agent, now);
+
+		return true;
+	}
+
+	protected bool AtContactCover(AIAgent agent)
+	{
+		if (!agent || !m_mContactCover.Contains(agent))
+			return false;
+
+		IEntity body = agent.GetControlledEntity();
+		if (!body || KK_AgentMove.CrossingObstacle(agent))
+			return false;
+
+		return FlatDistance(body.GetOrigin(), m_mContactCover.Get(agent)) <= CoverStick();
+	}
+
+	// In a fight he heals only after he is on cover, and only while no
+	// close enemy is on him. Out of contact he can heal where he stands.
+	// A gesture already playing is left open so the bandage can finish.
+	protected bool AttackHealReady(AIAgent agent)
+	{
+		if (!agent)
+			return false;
+
+		if (KK_GarrisonHold.HealGesturePlaying(agent))
+			return true;
+
+		if (!KK_GarrisonHold.CanSelfHeal(agent))
+			return false;
+
+		IEntity body = agent.GetControlledEntity();
+		if (!body)
+			return false;
+
+		IEntity closeEnemy;
+		vector closeAim;
+		if (KK_GarrisonHold.SpottedWithinAttackClose(body, closeEnemy, closeAim))
+			return false;
+
+		if (SoldierContact(agent) || SquadContactOpen())
+			return AtContactCover(agent);
+
+		return true;
+	}
+
 	// The debug state is already "healing". Stop the step, drop the rifle,
 	// and keep him in that hold so the self-heal can actually start.
 	protected bool HoldSelfHeal(AIAgent agent, KK_AttackMover mover, float now)
@@ -7596,7 +7717,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
-			if (HoldSelfHeal(agent, MoverFor(agent), now))
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
 			KK_AgentMove.Issue(
@@ -7771,7 +7892,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				if (!agent || !agent.GetControlledEntity() || ServingTreatment(agent))
 					continue;
 
-				if (HoldSelfHeal(agent, MoverFor(agent), now))
+				if (HoldHealOrCover(agent, MoverFor(agent), now))
 					continue;
 
 				ReleaseCoverHold(agent);
@@ -9273,7 +9394,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 					continue;
 				}
 
-				if (HoldSelfHeal(agent, MoverFor(agent), now))
+				if (HoldHealOrCover(agent, MoverFor(agent), now))
 					continue;
 
 				if (

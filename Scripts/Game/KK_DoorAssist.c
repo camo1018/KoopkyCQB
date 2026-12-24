@@ -4,6 +4,8 @@ class KK_DoorSearchStamp
 	float m_fTime;
 	vector m_vHeading;
 	bool m_bHaveHeading;
+	float m_fOpenAskedAt;
+	IEntity m_AskedDoor;
 }
 
 class KK_DoorAssist
@@ -13,6 +15,8 @@ class KK_DoorAssist
 	// Below this horizontal speed the last walk direction is kept.
 	// A goal several floors away is not the corridor he is walking now.
 	protected static const float MOVE_SPEED = 0.45;
+	// UseDoorAction toggles. Ask again only after the leaf has stayed shut.
+	protected static const float OPEN_RETRY_MS = 1200;
 
 	protected static vector s_Unit;
 	protected static vector s_Target;
@@ -48,6 +52,7 @@ class KK_DoorAssist
 		s_Target = WalkAim(agent, user, targetPosition);
 		s_Door = null;
 		s_DoorEntity = null;
+		s_BestDistance = s_Reach + 1.0;
 
 		if (!TraceDoor(world, user))
 			return null;
@@ -82,18 +87,25 @@ class KK_DoorAssist
 
 		if (!TraceDoor(world, user))
 		{
+			if (KnownDoorStillAhead(openedDoor))
+				return true;
+
+			openedDoor = null;
+			return false;
+		}
+
+		if (s_Door.IsOpen() || s_Door.CanCharacterPass(PASS_WIDTH))
+		{
 			openedDoor = null;
 			return false;
 		}
 
 		bool alreadyAsked = openedDoor == s_DoorEntity;
-		bool called = false;
-
-		if (!alreadyAsked && !s_Door.IsOpening())
+		if (ShouldAskOpen(agent, alreadyAsked, now))
 		{
 			s_Door.UseDoorAction(user);
+			RememberOpenAsk(agent, s_DoorEntity, now);
 			openedDoor = s_DoorEntity;
-			called = true;
 
 			if (SCR_BaseGameMode.KK_LogEnabled())
 				PrintFormat(
@@ -102,8 +114,52 @@ class KK_DoorAssist
 					agent
 				);
 		}
+		else
+		{
+			openedDoor = s_DoorEntity;
+		}
 
-		return called || s_Door.IsOpening();
+		return true;
+	}
+
+	protected static bool ShouldAskOpen(
+		notnull AIAgent agent,
+		bool alreadyAsked,
+		float now)
+	{
+		if (!s_Door || s_Door.IsOpening())
+			return false;
+
+		if (s_Door.GetNormalizedDoorState() > 0.05)
+			return false;
+
+		if (Math.AbsFloat(s_Door.GetControlValue()) > 0.2)
+			return false;
+
+		if (!alreadyAsked)
+			return true;
+
+		KK_DoorSearchStamp stamp = s_mStamps.Get(agent);
+		if (!stamp || stamp.m_AskedDoor != s_DoorEntity)
+			return true;
+
+		return now - stamp.m_fOpenAskedAt >= OPEN_RETRY_MS;
+	}
+
+	protected static void RememberOpenAsk(
+		notnull AIAgent agent,
+		IEntity door,
+		float now)
+	{
+		KK_DoorSearchStamp stamp = s_mStamps.Get(agent);
+		if (!stamp)
+		{
+			stamp = new KK_DoorSearchStamp();
+			s_mStamps.Set(agent, stamp);
+		}
+
+		stamp.m_AskedDoor = door;
+		stamp.m_fOpenAskedAt = now;
 	}
 
 	protected static bool IsEnabled()
@@ -171,6 +227,37 @@ class KK_DoorAssist
 			return false;
 
 		return true;
+	}
+
+	// A later ray can miss the leaf and hit the frame. Keep the door already
+	// found while it is still shut, in reach, and ahead of this move.
+	protected static bool KnownDoorStillAhead(IEntity openedDoor)
+	{
+		if (!KnownDoorStillBlocks(openedDoor))
+			return false;
+
+		BaseDoorComponent door = FindDoor(openedDoor);
+		if (!door)
+			return false;
+
+		vector pivot = door.GetDoorPivotPointWS();
+		vector toDoor = pivot - s_Unit;
+		toDoor[1] = 0;
+		float distance = toDoor.Length();
+		if (distance > s_Reach || distance < 0.05)
+			return false;
+
+		vector toTarget = s_Target - s_Unit;
+		toTarget[1] = 0;
+		if (toTarget.Length() < 0.05)
+			return false;
+
+		float ahead = vector.Dot(
+			toDoor.Normalized(),
+			toTarget.Normalized()
+		);
+
+		return ahead >= 0.15;
 	}
 
 	// The ray follows the way he is walking. While he is stopped, the last
@@ -271,7 +358,37 @@ class KK_DoorAssist
 			return false;
 
 		ConsiderDoor(s_Trace.TraceEnt);
+		if (!s_Door)
+		{
+			vector hit = start + ((s_Trace.End - start) * result);
+			ConsiderDoorsNear(world, hit);
+		}
+
 		return s_Door != null;
+	}
+
+	// The first hit is often the frame beside the leaf. Look a short way
+	// around that hit for the door itself.
+	protected static void ConsiderDoorsNear(BaseWorld world, vector hit)
+	{
+		if (!world)
+			return;
+
+		world.QueryEntitiesBySphere(
+			hit,
+			0.9,
+			OnNearbyDoor,
+			null,
+			EQueryEntitiesFlags.STATIC |
+			EQueryEntitiesFlags.DYNAMIC |
+			EQueryEntitiesFlags.WITH_OBJECT
+		);
+	}
+
+	protected static bool OnNearbyDoor(IEntity entity)
+	{
+		ConsiderDoor(entity);
+		return true;
 	}
 
 	protected static bool FilterDoorTrace(
@@ -325,6 +442,9 @@ class KK_DoorAssist
 		);
 
 		if (ahead < 0.15)
+			return;
+
+		if (s_Door && distance >= s_BestDistance)
 			return;
 
 		s_Door = door;

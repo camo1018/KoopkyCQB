@@ -4686,6 +4686,13 @@ class KK_GarrisonHold
 		return damage.GetHealthScaled() < 0.999;
 	}
 
+	// Hurt, and carrying something that can treat that wound right now.
+	static bool CanSelfHeal(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		return NeedsMedical(body) && FindMedicalItem(body) != null;
+	}
+
 	// The cluster he was clearing is done, and he still needs a bandage.
 	// The next cluster waits. The hold ends when he is patched, or when
 	// it has gone on long enough that he is going on without one.
