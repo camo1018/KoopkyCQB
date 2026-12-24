@@ -44,6 +44,7 @@ class KK_AttackMover
 	float m_fStillSince;
 	vector m_vStillPosition;
 	float m_fBestGoalDist;
+	float m_fBestPathDist;
 	int m_iNudges;
 	float m_fProgressBoost;
 	// This step is the one on the point. He holds his own lane there.
@@ -57,6 +58,7 @@ class KK_AttackMover
 	{
 		m_iSide = 1;
 		m_fBestGoalDist = -1;
+		m_fBestPathDist = -1;
 	}
 }
 
@@ -1246,6 +1248,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		mover.m_fStillSince = now;
 		mover.m_vStillPosition = from;
 		mover.m_fBestGoalDist = FlatDistance(from, mover.m_vGoal);
+		mover.m_fBestPathDist = -1;
 		mover.m_iNudges = 0;
 		SetCrouch(agent, false);
 		speed = DynamicAttackSpeed(agent, speed, mover.m_vGoal, now, false);
@@ -1297,6 +1300,24 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (mover.m_fBestGoalDist < 0)
 			mover.m_fBestGoalDist = goalDist;
 
+		float pathLeft;
+		float nextBest;
+		bool pathProgressed;
+		bool havePath = KK_AgentMove.NotePathProgress(
+			agent,
+			mover.m_fBestPathDist,
+			1.2,
+			pathLeft,
+			nextBest,
+			pathProgressed
+		);
+		if (havePath)
+			mover.m_fBestPathDist = nextBest;
+
+		// With a path, progress is the route getting shorter. The straight
+		// line is only the fallback before that path is published.
+		bool closer = !havePath && goalDist < mover.m_fBestGoalDist - 1.2;
+
 		// A climb is slow, and a high wall holds him on top. That is not a stall.
 		if (KK_AgentMove.CrossingObstacle(agent))
 		{
@@ -1304,10 +1325,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 			mover.m_vStillPosition = origin;
 			mover.m_fStillSince = now;
 		}
-		else if (goalDist < mover.m_fBestGoalDist - 1.2)
+		else if (closer || pathProgressed)
 		{
 			mover.m_sFeet = "moving";
-			mover.m_fBestGoalDist = goalDist;
+			if (closer)
+				mover.m_fBestGoalDist = goalDist;
 			mover.m_vStillPosition = origin;
 			mover.m_fStillSince = now;
 		}
@@ -1354,6 +1376,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			{
 				mover.m_vGoal = around;
 				mover.m_fBestGoalDist = FlatDistance(origin, mover.m_vGoal);
+				mover.m_fBestPathDist = -1;
 				mover.m_sFeet = "step was in the rocks, moved onto the mesh";
 			}
 
@@ -1464,7 +1487,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		if (body)
+		{
 			mover.m_fBestGoalDist = FlatDistance(body.GetOrigin(), mover.m_vGoal);
+			mover.m_fBestPathDist = -1;
+		}
 
 		IssueAgent(agent, pair, mover, speed, now);
 	}

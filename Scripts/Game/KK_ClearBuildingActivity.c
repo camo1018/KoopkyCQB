@@ -7,6 +7,7 @@ class KK_InteriorAgentAssignment
 	float m_fLastTimerUpdate;
 	float m_fLastOrderAt;
 	float m_fBestDistance;
+	float m_fBestPathDist;
 	vector m_vStillPosition;
 	IEntity m_DoorEntity;
 	bool m_bClearsPoint;
@@ -42,6 +43,7 @@ class KK_InteriorAgentAssignment
 			startPosition,
 			target.m_vPosition
 		);
+		m_fBestPathDist = -1;
 		m_vStillPosition = startPosition;
 		m_bClearsPoint = true;
 	}
@@ -761,6 +763,7 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 						unitPosition,
 						moveGoal
 					);
+					assignment.m_fBestPathDist = -1;
 					onFinalGoal = KK_AuthoredRouteHelper.IsOnFinalGoal(
 						assignment.m_aRouteGoals,
 						assignment.m_iRouteIndex
@@ -816,7 +819,32 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 					assignment.m_bFacingApplied = false;
 				}
 
-				if (
+				float pathLeft;
+				float nextBest;
+				bool pathProgressed;
+				bool havePath = false;
+				if (assignment.m_Agent)
+				{
+					havePath = KK_AgentMove.NotePathProgress(
+						assignment.m_Agent,
+						assignment.m_fBestPathDist,
+						PROGRESS_DISTANCE,
+						pathLeft,
+						nextBest,
+						pathProgressed
+					);
+				}
+
+				if (havePath)
+				{
+					assignment.m_fBestPathDist = nextBest;
+					if (pathProgressed)
+					{
+						assignment.m_fStillSince = currentTime;
+						assignment.m_fStartedAt = currentTime;
+					}
+				}
+				else if (
 					distanceToTarget + PROGRESS_DISTANCE <
 					assignment.m_fBestDistance
 				)
@@ -2885,6 +2913,7 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 			origin,
 			target.m_vPosition
 		);
+		assignment.m_fBestPathDist = -1;
 		assignment.m_DoorEntity = null;
 		KK_AuthoredRouteHelper.BuildGoals(
 			m_Plan,
@@ -3332,6 +3361,7 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 		assignment.m_fLastOrderAt = currentTime;
 		assignment.m_vStillPosition = origin;
 		assignment.m_fBestDistance = vector.Distance(origin, target.m_vPosition);
+		assignment.m_fBestPathDist = -1;
 		assignment.m_DoorEntity = null;
 		assignment.m_aRouteGoals.Clear();
 		assignment.m_iRouteIndex = 0;

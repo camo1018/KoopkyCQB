@@ -257,6 +257,112 @@ class KK_AgentMove
 		return climb.GetState() != ClimbStates.STATE_FINISH;
 	}
 
+	// Meters left on the move he is walking. A route around a wall is
+	// longer than the straight line, and that length still falls while
+	// he follows it.
+	static bool PathRemaining(notnull AIAgent agent, out float remaining)
+	{
+		remaining = 0;
+		IEntity body = agent.GetControlledEntity();
+		if (!body)
+			return false;
+
+		AIBaseMovementComponent movement = agent.GetMovementComponent();
+		if (!movement)
+			return false;
+
+		array<vector> path = {};
+		movement.GetCurrentPath(path);
+		int count = path.Count();
+		if (count == 0)
+			return false;
+
+		vector origin = body.GetOrigin();
+		if (count == 1)
+		{
+			remaining = FlatPathDistance(origin, path.Get(0));
+			return true;
+		}
+
+		int bestSeg = 0;
+		float bestDistSq = -1;
+		float bestT = 0;
+		for (int i = 0; i < count - 1; i++)
+		{
+			vector a = path.Get(i);
+			vector b = path.Get(i + 1);
+			float abx = b[0] - a[0];
+			float abz = b[2] - a[2];
+			float lenSq = (abx * abx) + (abz * abz);
+			float t = 0;
+			if (lenSq > 0.0001)
+			{
+				t = (((origin[0] - a[0]) * abx) + ((origin[2] - a[2]) * abz)) / lenSq;
+				if (t < 0)
+					t = 0;
+				else if (t > 1)
+					t = 1;
+			}
+
+			float px = a[0] + (abx * t);
+			float pz = a[2] + (abz * t);
+			float dx = origin[0] - px;
+			float dz = origin[2] - pz;
+			float distSq = (dx * dx) + (dz * dz);
+			if (bestDistSq < 0 || distSq < bestDistSq)
+			{
+				bestDistSq = distSq;
+				bestSeg = i;
+				bestT = t;
+			}
+		}
+
+		vector start = path.Get(bestSeg);
+		vector finish = path.Get(bestSeg + 1);
+		vector closest = start + ((finish - start) * bestT);
+		remaining = FlatPathDistance(origin, closest);
+		remaining = remaining + FlatPathDistance(closest, finish);
+		for (int j = bestSeg + 1; j < count - 1; j++)
+			remaining = remaining + FlatPathDistance(path.Get(j), path.Get(j + 1));
+
+		return true;
+	}
+
+	protected static float FlatPathDistance(vector from, vector to)
+	{
+		vector delta = to - from;
+		delta[1] = 0;
+		return delta.Length();
+	}
+
+	// True when the soldier has a path. progressed means the meters left
+	// on that path have fallen by improveBy. A new route that is longer
+	// than the last baseline becomes the new baseline.
+	static bool NotePathProgress(
+		notnull AIAgent agent,
+		float bestPathDist,
+		float improveBy,
+		out float pathLeft,
+		out float nextBest,
+		out bool progressed)
+	{
+		pathLeft = 0;
+		nextBest = bestPathDist;
+		progressed = false;
+		if (!PathRemaining(agent, pathLeft))
+			return false;
+
+		if (bestPathDist < 0 || pathLeft > bestPathDist + 2)
+			nextBest = pathLeft;
+		else if (pathLeft < bestPathDist - improveBy)
+		{
+			nextBest = pathLeft;
+			progressed = true;
+		}
+
+		return true;
+	}
+
 	// A goal on the far lip of a vault or a climb lands inside the obstacle,
 	// and he drops back on the near side. The landing is a body-length past
 	// the far face. Whether he is still on the wall is the climb command,

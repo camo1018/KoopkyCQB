@@ -27,6 +27,7 @@ class KK_GarrisonAgentAssignment
 	float m_fBoundUntil;
 	float m_fSteadyUntil;
 	float m_fBestDistance;
+	float m_fBestPathDist;
 	bool m_bHadContact;
 	float m_fContactSeenAt;
 	EMovementType m_eApproachSpeed;
@@ -57,6 +58,7 @@ class KK_GarrisonAgentAssignment
 		m_fLastTimerUpdate = startedAt;
 		m_vStillPosition = startPosition;
 		m_fBestDistance = vector.Distance(startPosition, target.m_vPosition);
+		m_fBestPathDist = -1;
 		m_eApproachSpeed = EMovementType.SPRINT;
 	}
 }
@@ -593,6 +595,7 @@ class KK_GarrisonBuildingActivity : SCR_AIActivityBase
 						unitPosition,
 						moveGoal
 					);
+					assignment.m_fBestPathDist = -1;
 					advancedRoute = true;
 					IssueMoveOrder(assignment, assignment.m_bRotating);
 				}
@@ -631,6 +634,7 @@ class KK_GarrisonBuildingActivity : SCR_AIActivityBase
 					unitPosition,
 					moveGoal
 				);
+				assignment.m_fBestPathDist = -1;
 				KK_GarrisonHold.ReleaseLatentCombat(controlledEntity);
 				IssueMoveOrder(assignment);
 			}
@@ -943,7 +947,32 @@ class KK_GarrisonBuildingActivity : SCR_AIActivityBase
 			}
 
 			float goalDistance = vector.Distance(unitPosition, moveGoal);
-			if (goalDistance + 1.0 < assignment.m_fBestDistance)
+			float pathLeft;
+			float nextBest;
+			bool pathProgressed;
+			bool havePath = false;
+			if (assignment.m_Agent)
+			{
+				havePath = KK_AgentMove.NotePathProgress(
+					assignment.m_Agent,
+					assignment.m_fBestPathDist,
+					1.0,
+					pathLeft,
+					nextBest,
+					pathProgressed
+				);
+			}
+
+			if (havePath)
+			{
+				assignment.m_fBestPathDist = nextBest;
+				if (pathProgressed)
+				{
+					assignment.m_fStartedAt = currentTime;
+					assignment.m_fStillSince = currentTime;
+				}
+			}
+			else if (goalDistance + 1.0 < assignment.m_fBestDistance)
 			{
 				assignment.m_fBestDistance = goalDistance;
 				assignment.m_fStartedAt = currentTime;
@@ -1240,6 +1269,8 @@ class KK_GarrisonBuildingActivity : SCR_AIActivityBase
 		assignment.m_fStillSince = currentTime;
 		assignment.m_fLastOrderAt = currentTime;
 		assignment.m_vStillPosition = unitPosition;
+		assignment.m_fBestDistance = vector.Distance(unitPosition, next.m_vPosition);
+		assignment.m_fBestPathDist = -1;
 		KK_AuthoredRouteHelper.BuildGoals(
 			m_Plan,
 			unitPosition,

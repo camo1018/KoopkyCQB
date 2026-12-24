@@ -1282,6 +1282,8 @@ class KK_GarrisonHold
 	protected static ref set<IEntity> s_SprintNode = new set<IEntity>();
 	protected static ref map<IEntity, float> s_SprintDist =
 		new map<IEntity, float>();
+	protected static ref map<IEntity, float> s_SprintPathDist =
+		new map<IEntity, float>();
 	protected static ref map<IEntity, float> s_SprintDistAt =
 		new map<IEntity, float>();
 	protected static ref set<IEntity> s_ReloadBash = new set<IEntity>();
@@ -3452,6 +3454,7 @@ class KK_GarrisonHold
 		s_ReloadDashAt.Remove(body);
 		s_SprintNode.RemoveItem(body);
 		s_SprintDist.Remove(body);
+		s_SprintPathDist.Remove(body);
 		s_SprintDistAt.Remove(body);
 	}
 
@@ -3480,12 +3483,50 @@ class KK_GarrisonHold
 			return true;
 
 		float now = WorldTime();
-		bool improved =
-			!s_SprintDist.Contains(body) ||
-			dist < s_SprintDist.Get(body) - 0.25;
+		bool improved = false;
+		AIAgent agent;
+		AIControlComponent control = AIControlComponent.Cast(
+			body.FindComponent(AIControlComponent)
+		);
+		if (control)
+			agent = control.GetAIAgent();
+
+		float pathLeft;
+		float nextBest;
+		bool pathProgressed;
+		float bestPath = -1;
+		if (s_SprintPathDist.Contains(body))
+			bestPath = s_SprintPathDist.Get(body);
+
+		bool havePath = false;
+		if (agent)
+		{
+			havePath = KK_AgentMove.NotePathProgress(
+				agent,
+				bestPath,
+				0.25,
+				pathLeft,
+				nextBest,
+				pathProgressed
+			);
+		}
+
+		if (havePath)
+		{
+			s_SprintPathDist.Set(body, nextBest);
+			improved = pathProgressed;
+		}
+		else
+		{
+			improved =
+				!s_SprintDist.Contains(body) ||
+				dist < s_SprintDist.Get(body) - 0.25;
+			if (improved)
+				s_SprintDist.Set(body, dist);
+		}
+
 		if (improved)
 		{
-			s_SprintDist.Set(body, dist);
 			s_SprintDistAt.Set(body, now);
 			return false;
 		}
@@ -3606,6 +3647,12 @@ class KK_GarrisonHold
 		s_ReloadDash.Set(body, goal);
 		s_ReloadThreat.Set(body, threat);
 		s_SprintNode.Insert(body);
+		if (!sameGoal)
+		{
+			s_SprintDist.Remove(body);
+			s_SprintPathDist.Remove(body);
+			s_SprintDistAt.Remove(body);
+		}
 		if (!sameGoal || !s_ReloadDashAt.Contains(body))
 			s_ReloadDashAt.Set(body, WorldTime());
 
@@ -10150,6 +10197,7 @@ class KK_GarrisonHold
 			s_ReloadCover.RemoveItem(body);
 			s_SprintNode.RemoveItem(body);
 			s_SprintDist.Remove(body);
+			s_SprintPathDist.Remove(body);
 			s_SprintDistAt.Remove(body);
 			EndReloadBash(body);
 			s_ReloadNote.Remove(body);
