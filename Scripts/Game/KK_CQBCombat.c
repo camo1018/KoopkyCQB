@@ -4567,6 +4567,14 @@ class KK_GarrisonHold
 
 	protected static ref set<IEntity> s_HealGestureSeen = new set<IEntity>();
 
+	// After the item use ends, the put-away is still the heal. Combat
+	// taking him back during that recover cuts the bandage off.
+	protected static ref map<IEntity, float> s_HealRecoverAt = new map<IEntity, float>();
+
+	protected static const float HEAL_DRAW_MS = 2500;
+	protected static const float HEAL_START_WAIT_MS = 800;
+	protected static const float HEAL_RECOVER_MS = 800;
+
 	// Speed lock held while an attack medic is standing over a patient.
 	protected static ref set<IEntity> s_MedicFootLock = new set<IEntity>();
 
@@ -4905,10 +4913,19 @@ class KK_GarrisonHold
 		s_HealGestureItem.Set(body, item);
 		s_HealGestureAt.Set(body, now);
 		s_HealGestureSeen.RemoveItem(body);
+		s_HealRecoverAt.Remove(body);
 	}
 
-	// The gesture owns him until the item use ends. A second start
-	// while it is playing cuts the first one off.
+	protected static void ClearHealGesture(IEntity body)
+	{
+		s_HealGestureItem.Remove(body);
+		s_HealGestureAt.Remove(body);
+		s_HealGestureSeen.RemoveItem(body);
+		s_HealRecoverAt.Remove(body);
+	}
+
+	// The gesture owns him until the item use ends and the recover
+	// finishes. A second start while it is playing cuts the first one off.
 	protected static void WatchHealGesture(IEntity body)
 	{
 		HoldForHeal(body);
@@ -4926,24 +4943,26 @@ class KK_GarrisonHold
 		{
 			s_HealGestureSeen.Insert(body);
 			s_HealFailCount.Remove(body);
+			s_HealRecoverAt.Remove(body);
 			return;
 		}
 
-		// Taking the bandage out is still the gesture. A change that
-		// never finishes is the lower being asked for again.
-		if (controller.IsChangingItem() && now - started < 1500)
-			return;
-
-		if (!s_HealGestureSeen.Contains(body) && now - started < 800)
-			return;
-
 		bool seen = s_HealGestureSeen.Contains(body);
-		s_HealGestureItem.Remove(body);
-		s_HealGestureAt.Remove(body);
-		s_HealGestureSeen.RemoveItem(body);
+
+		// Taking the bandage out, or putting it away, is still the heal.
+		if (controller.IsChangingItem())
+		{
+			if (seen || now - started < HEAL_DRAW_MS)
+				return;
+		}
 
 		if (!seen)
 		{
+			if (now - started < HEAL_START_WAIT_MS)
+				return;
+
+			ClearHealGesture(body);
+
 			int fails = 1;
 			if (s_HealFailCount.Contains(body))
 				fails = s_HealFailCount.Get(body) + 1;
@@ -4955,7 +4974,19 @@ class KK_GarrisonHold
 			}
 
 			s_HealFailCount.Set(body, fails);
+			s_NextHealAt.Set(body, now + 400);
+			if (!CustomHealAllowed(body))
+				ReleaseHealHold(body);
+			return;
 		}
+
+		if (!s_HealRecoverAt.Contains(body))
+			s_HealRecoverAt.Set(body, now);
+
+		if (now - s_HealRecoverAt.Get(body) < HEAL_RECOVER_MS)
+			return;
+
+		ClearHealGesture(body);
 
 		// A short gap so the next item does not cut the recover.
 		s_NextHealAt.Set(body, now + 400);
@@ -5161,6 +5192,7 @@ class KK_GarrisonHold
 		s_HealGestureItem.Set(medicBody, item);
 		s_HealGestureAt.Set(medicBody, WorldTime());
 		s_HealGestureSeen.RemoveItem(medicBody);
+		s_HealRecoverAt.Remove(medicBody);
 		return true;
 	}
 
