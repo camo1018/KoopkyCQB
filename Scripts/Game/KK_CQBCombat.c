@@ -301,8 +301,17 @@ modded class SCR_AICombatComponent
 			// A leftover enemy point stays in the destination. He sprints
 			// until that point is beside him, then he walks backward at it.
 			vector lane;
-			if (KK_GarrisonHold.SprintFacing(GetOwner(), lane))
+			if (KK_GarrisonHold.IsCoverScramble(GetOwner()))
+			{
+				if (KK_GarrisonHold.CoverSprintLook(GetOwner(), lane))
+					m_SelectedTargetDestinationPos = lane;
+				else
+					m_SelectedTargetDestinationPos = KK_GarrisonHold.LevelAimPoint(GetOwner());
+			}
+			else if (KK_GarrisonHold.SprintFacing(GetOwner(), lane))
+			{
 				m_SelectedTargetDestinationPos = lane;
+			}
 			return;
 		}
 
@@ -906,13 +915,27 @@ class KK_GarrisonHold
 	// The attack order asked him to shoot before he moves. The engage
 	// timer must not put his speed back while this is set.
 	protected static ref set<IEntity> s_ContactPlant = new set<IEntity>();
-	// Walking to another cover at the point. The shot from this spot cannot
-	// reach the man who is shooting, so the engage stop stays off until he
-	// is planted or that lane opens.
-	protected static ref set<IEntity> s_CoverShift = new set<IEntity>();
 	// Running to contact cover. Engage does not plant him in the open.
 	// A clear lane does not end this. Reaching the spot does.
 	protected static ref set<IEntity> s_CoverScramble = new set<IEntity>();
+	// Cover spot this scramble is running to. Used when the path and the
+	// movement direction are not ready yet.
+	protected static ref map<IEntity, vector> s_CoverSprintGoal =
+		new map<IEntity, vector>();
+	// Point the cover move was actually sent to. A fence or a navmesh snap
+	// can put that point off the chosen spot, and the path ends there.
+	protected static ref map<IEntity, vector> s_CoverMoveGoal =
+		new map<IEntity, vector>();
+	// Goal for a non-cover bound sprint so the path can be verified before steering.
+	protected static ref map<IEntity, vector> s_BoundSprintGoal =
+		new map<IEntity, vector>();
+	// Forced heading threshold while he has not entered sprint yet.
+	protected static const float COVER_SPRINT_INPUT_DEG = 5;
+	// Sharp-corner heading assist once already sprinting.
+	protected static const float COVER_SPRINT_CORNER_DEG = 45;
+	// A cover path may end a little off the chosen spot. Farther than this,
+	// the path is still the last fight and must not own the dash.
+	protected static const float COVER_SPRINT_PATH_GOAL_M = 4.0;
 	// Bodies that just broke out of a cover sprint for close contact and are
 	// raising their rifle for the first shot.
 	protected static ref map<IEntity, float> s_CloseTransition = new map<IEntity, float>();
@@ -5766,8 +5789,10 @@ class KK_GarrisonHold
 		s_AttackReloadAt.Remove(body);
 		s_AttackGatherAt.Remove(body);
 		s_AttackGather.Remove(body);
-		s_CoverShift.RemoveItem(body);
 		s_CoverScramble.RemoveItem(body);
+		s_CoverSprintGoal.Remove(body);
+		s_CoverMoveGoal.Remove(body);
+		s_BoundSprintGoal.Remove(body);
 		s_CloseTransition.Remove(body);
 		s_ContactPlant.RemoveItem(body);
 		s_LaneBlockedAt.Remove(body);
@@ -5900,7 +5925,6 @@ class KK_GarrisonHold
 		{
 			bool wasSprinting = IsCoverScramble(body) || IsBoundSprint(body);
 			SetCoverScramble(body, false);
-			SetCoverShift(body, false);
 			SetCoverApproach(body, false);
 			SetBoundSprint(body, false);
 			LockSprintMove(body, false);
@@ -5933,7 +5957,6 @@ class KK_GarrisonHold
 			}
 
 			SetCoverScramble(body, false);
-			SetCoverShift(body, false);
 			SetCoverApproach(body, false);
 			SetBoundSprint(body, false);
 			LockSprintMove(body, false);
@@ -5949,16 +5972,9 @@ class KK_GarrisonHold
 			return;
 		}
 
-		if (IsCoverShift(body))
-		{
-			SetEngageStop(body, false);
-			HoldEngageShot(body, enemy, aim);
-			return;
-		}
-
 		if (EngageHoldActive(body, now))
 		{
-			SetEngageStop(body, !IsCoverShift(body) && !IsCoverScramble(body) && !IsCoverApproach(body));
+			SetEngageStop(body, !IsCoverScramble(body) && !IsCoverApproach(body));
 			HoldEngageShot(body, enemy, aim);
 			return;
 		}
@@ -5968,7 +5984,7 @@ class KK_GarrisonHold
 		if (EngagePeriodicDue(body, now))
 		{
 			BeginEngageHold(body, now, EngageRepeatMs());
-			SetEngageStop(body, !IsCoverShift(body) && !IsCoverScramble(body) && !IsCoverApproach(body));
+			SetEngageStop(body, !IsCoverScramble(body) && !IsCoverApproach(body));
 			HoldEngageShot(body, enemy, aim);
 			return;
 		}
@@ -6758,7 +6774,6 @@ class KK_GarrisonHold
 			return;
 
 		SetCoverScramble(body, false);
-		SetCoverShift(body, false);
 		SetCoverApproach(body, false);
 		SetBoundSprint(body, false);
 		LockSprintMove(body, false);
@@ -6886,24 +6901,6 @@ class KK_GarrisonHold
 		SetEngageStop(body, true);
 	}
 
-	static void SetCoverShift(IEntity soldier, bool shifting)
-	{
-		IEntity body = CharacterBody(soldier);
-		if (!body)
-			return;
-
-		if (shifting)
-			s_CoverShift.Insert(body);
-		else
-			s_CoverShift.RemoveItem(body);
-	}
-
-	static bool IsCoverShift(IEntity soldier)
-	{
-		IEntity body = CharacterBody(soldier);
-		return body && s_CoverShift.Contains(body);
-	}
-
 	static void SetCoverScramble(IEntity soldier, bool scrambling)
 	{
 		IEntity body = CharacterBody(soldier);
@@ -6916,7 +6913,471 @@ class KK_GarrisonHold
 			EnsureCloseContactPump();
 		}
 		else
+		{
 			s_CoverScramble.RemoveItem(body);
+			s_CoverSprintGoal.Remove(body);
+			s_CoverMoveGoal.Remove(body);
+		}
+	}
+
+	static void SetCoverSprintGoal(IEntity soldier, vector goal)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || goal == vector.Zero)
+			return;
+
+		if (s_CoverSprintGoal.Contains(body) && s_CoverSprintGoal.Get(body) != goal)
+			s_CoverMoveGoal.Remove(body);
+
+		s_CoverSprintGoal.Set(body, goal);
+	}
+
+	static void SetCoverMoveGoal(IEntity soldier, vector goal)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || goal == vector.Zero)
+			return;
+
+		s_CoverMoveGoal.Set(body, goal);
+	}
+
+	// True once pathfinding has a route whose end is this cover.
+	static bool CoverSprintPathReady(IEntity soldier, vector goal)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || goal == vector.Zero)
+			return false;
+
+		vector point;
+		return CoverSprintPathToGoal(body, body.GetOrigin(), goal, point);
+	}
+
+	static void SetBoundSprintGoal(IEntity soldier, vector goal)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || goal == vector.Zero)
+			return;
+
+		s_BoundSprintGoal.Set(body, goal);
+	}
+
+	// Where this cover sprint wants to go. Only a path that ends at the
+	// cover is used. Until that path exists the dash has not started.
+	static bool CoverSprintDir(IEntity soldier, out vector dir)
+	{
+		dir = vector.Zero;
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		vector origin = body.GetOrigin();
+		if (s_CoverSprintGoal.Contains(body))
+		{
+			vector goal = s_CoverSprintGoal.Get(body);
+			vector pathPoint;
+			if (!CoverSprintPathToGoal(body, origin, goal, pathPoint))
+				return false;
+
+			dir = pathPoint - origin;
+			dir[1] = 0;
+			return dir.Length() > 0.1;
+		}
+
+		vector loosePath;
+		if (CoverSprintPathPoint(body, loosePath))
+		{
+			dir = loosePath - origin;
+			dir[1] = 0;
+			if (dir.Length() > 0.1)
+				return true;
+		}
+
+		CharacterControllerComponent controller = Controller(body);
+		if (controller)
+		{
+			vector moveDir = controller.GetMovementDirWorld();
+			moveDir[1] = 0;
+			if (moveDir.Length() > 0.1)
+			{
+				dir = moveDir;
+				return true;
+			}
+
+			vector moveVel = controller.GetMovementVelocity();
+			moveVel[1] = 0;
+			if (moveVel.Length() > 0.4)
+			{
+				dir = moveVel;
+				return true;
+			}
+		}
+
+		Physics physics = body.GetPhysics();
+		if (physics)
+		{
+			vector velocity = physics.GetVelocity();
+			velocity[1] = 0;
+			if (velocity.Length() > 0.4)
+			{
+				dir = velocity;
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	static bool CoverSprintLook(IEntity soldier, out vector look)
+	{
+		look = vector.Zero;
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		vector dir;
+		if (!CoverSprintDir(soldier, dir))
+			dir = body.VectorToParent(Vector(0, 0, 1));
+
+		dir[1] = 0;
+		if (dir.Length() < 0.1)
+			return false;
+
+		dir.Normalize();
+		look = body.GetOrigin() + Vector(0, 1.6, 0) + (dir * 12);
+		return true;
+	}
+
+	// The next point on a path that ends at this cover. The first step can
+	// go around a wall, so that step does not have to point at the spot.
+	protected static bool CoverSprintPathToGoal(
+		IEntity body,
+		vector origin,
+		vector goal,
+		out vector point)
+	{
+		point = vector.Zero;
+		array<vector> path = {};
+		if (!ReadBodyPath(body, path))
+			return false;
+
+		vector last = path.Get(path.Count() - 1);
+		vector flat = last - goal;
+		flat[1] = 0;
+		bool atCover = flat.Length() <= COVER_SPRINT_PATH_GOAL_M;
+		bool atMove = false;
+		if (!atCover && s_CoverMoveGoal.Contains(body))
+		{
+			vector moveFlat = last - s_CoverMoveGoal.Get(body);
+			moveFlat[1] = 0;
+			atMove = moveFlat.Length() <= COVER_SPRINT_PATH_GOAL_M;
+		}
+		if (!atCover && !atMove)
+			return false;
+
+		return NextPathPointAhead(path, origin, point);
+	}
+
+	protected static bool CoverSprintPathPoint(IEntity body, out vector point)
+	{
+		point = vector.Zero;
+		if (!body)
+			return false;
+
+		array<vector> path = {};
+		if (!ReadBodyPath(body, path))
+			return false;
+
+		return NextPathPointAhead(path, body.GetOrigin(), point);
+	}
+
+	protected static bool ReadBodyPath(IEntity body, notnull array<vector> outPath)
+	{
+		outPath.Clear();
+		if (!body)
+			return false;
+
+		AIControlComponent control = AIControlComponent.Cast(
+			body.FindComponent(AIControlComponent)
+		);
+		if (!control)
+			return false;
+
+		AIAgent agent = control.GetAIAgent();
+		if (!agent)
+			return false;
+
+		AIBaseMovementComponent movement = agent.GetMovementComponent();
+		if (!movement)
+			return false;
+
+		movement.GetCurrentPath(outPath);
+		return !outPath.IsEmpty();
+	}
+
+	// Project origin onto the XZ path polyline so an already-passed waypoint
+	// behind the soldier is never picked as the heading direction.
+	protected static bool NextPathPointAhead(
+		notnull array<vector> path,
+		vector origin,
+		out vector point)
+	{
+		point = vector.Zero;
+		int count = path.Count();
+		if (count == 0)
+			return false;
+
+		if (count == 1)
+		{
+			vector single = path.Get(0) - origin;
+			single[1] = 0;
+			if (single.Length() > 0.15)
+			{
+				point = path.Get(0);
+				return true;
+			}
+			return false;
+		}
+
+		int bestSeg = 0;
+		float bestDistSq = -1;
+		for (int i = 0; i < count - 1; i++)
+		{
+			vector a = path.Get(i);
+			vector b = path.Get(i + 1);
+			float abx = b[0] - a[0];
+			float abz = b[2] - a[2];
+			float lenSq = (abx * abx) + (abz * abz);
+			float t = 0;
+			if (lenSq > 0.0001)
+			{
+				t = (((origin[0] - a[0]) * abx) + ((origin[2] - a[2]) * abz)) / lenSq;
+				if (t < 0)
+					t = 0;
+				else if (t > 1)
+					t = 1;
+			}
+
+			float px = a[0] + (abx * t);
+			float pz = a[2] + (abz * t);
+			float dx = origin[0] - px;
+			float dz = origin[2] - pz;
+			float distSq = (dx * dx) + (dz * dz);
+			if (bestDistSq < 0 || distSq < bestDistSq)
+			{
+				bestDistSq = distSq;
+				bestSeg = i;
+			}
+		}
+
+		for (int j = bestSeg + 1; j < count; j++)
+		{
+			vector waypoint = path.Get(j);
+			vector flat = waypoint - origin;
+			flat[1] = 0;
+			if (flat.Length() > 0.8)
+			{
+				point = waypoint;
+				return true;
+			}
+		}
+
+		vector endPoint = path.Get(count - 1);
+		vector endFlat = endPoint - origin;
+		endFlat[1] = 0;
+		if (endFlat.Length() > 0.15)
+		{
+			point = endPoint;
+			return true;
+		}
+
+		return false;
+	}
+
+	// The cover dash looks where the feet are going. An enemy look, or no
+	// look at all, leaves him facing the last threat and the sprint becomes
+	// a strafe. Heading and sprint state are forced on every cover run.
+	static void FaceCoverSprint(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || !IsCoverScramble(body))
+			return;
+
+		HoldCoverSprintLook(body);
+
+		vector dir;
+		if (CoverSprintDir(body, dir))
+			SteerSprintAlongDir(body, dir);
+		else
+			EnforceSprintPosture(body);
+	}
+
+	// Forceful nav-path heading alignment for non-cover bound sprints.
+	static void FaceBoundSprint(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || !IsBoundSprint(body) || IsCoverScramble(body) || EngageOwnsTurn(body))
+			return;
+
+		vector dir;
+		if (!BoundSprintPathDir(body, dir))
+		{
+			EnforceSprintPosture(body);
+			return;
+		}
+
+		dir[1] = 0;
+		if (dir.Length() < 0.1)
+			return;
+
+		dir.Normalize();
+		vector look = body.GetOrigin() + Vector(0, 1.6, 0) + (dir * 12);
+		SetSprintLook(body, look);
+
+		SCR_AIUtilityComponent utility = UtilityOf(body);
+		if (utility && utility.m_LookAction)
+			utility.m_LookAction.KK_HoldCoverSprintLook(look);
+
+		SteerSprintAlongDir(body, dir);
+	}
+
+	protected static void HoldCoverSprintLook(IEntity body)
+	{
+		if (!body)
+			return;
+
+		ClearPathLook(body);
+		ClearSprintLook(body);
+		s_LookEntity.Remove(body);
+		ClearSnapAim(body);
+
+		vector look;
+		if (!CoverSprintLook(body, look))
+			return;
+
+		SCR_AIUtilityComponent utility = UtilityOf(body);
+		if (!utility || !utility.m_LookAction)
+			return;
+
+		utility.m_LookAction.KK_HoldCoverSprintLook(look);
+	}
+
+	protected static bool SprintSteerBlocked(IEntity body)
+	{
+		if (
+			!body ||
+			IsDown(body) ||
+			HealingNow(body) ||
+			IsPinned(body) ||
+			IsEngageStopped(body) ||
+			s_HealFootLock.Contains(body) ||
+			HealGesturePlaying(body) ||
+			s_MedicFootLock.Contains(body)
+		)
+			return true;
+
+		AIControlComponent control = AIControlComponent.Cast(
+			body.FindComponent(AIControlComponent)
+		);
+		if (control && control.GetAIAgent() && KK_AgentMove.CrossingObstacle(control.GetAIAgent()))
+			return true;
+
+		return false;
+	}
+
+	// Keep stance, weapon, aim offset, and wanted speed ready for sprint so
+	// locomotion can transition as soon as heading aligns with the nav path.
+	protected static void EnforceSprintPosture(IEntity body)
+	{
+		if (SprintSteerBlocked(body))
+			return;
+
+		CharacterControllerComponent controller = Controller(body);
+		if (!controller)
+			return;
+
+		if (!controller.IsSprinting())
+		{
+			if (controller.GetStance() != ECharacterStance.STAND)
+				controller.SetStanceChange(ECharacterStanceChange.STANCECHANGE_TOERECTED);
+
+			if (controller.IsWeaponRaised() || controller.IsWeaponADS())
+			{
+				controller.SetWeaponADS(false);
+				controller.SetWeaponRaised(false);
+			}
+
+			AimingComponent aiming = controller.GetAimingComponent();
+			if (aiming)
+				aiming.SetAimingRotationWanted(vector.Zero);
+		}
+
+		controller.OverrideMaxSpeed(1);
+
+		AICharacterMovementComponent movement = AICharacterMovementComponent.Cast(
+			body.FindComponent(AICharacterMovementComponent)
+		);
+		if (movement && movement.GetMovementTypeWanted() != EMovementType.SPRINT)
+			movement.SetMovementTypeWanted(EMovementType.SPRINT);
+	}
+
+	// Forcefully align controller heading onto the validated nav-path line
+	// until locomotion enters sprint, regardless of current jog speed. Once
+	// sprinting, leave normal steering to locomotion and only assist sharp bends.
+	protected static void SteerSprintAlongDir(IEntity body, vector dir)
+	{
+		if (SprintSteerBlocked(body))
+			return;
+
+		EnforceSprintPosture(body);
+
+		dir[1] = 0;
+		if (dir.Length() < 0.1)
+			return;
+
+		dir.Normalize();
+		float want = dir.ToYaw();
+		float gap = YawDelta(body.GetYawPitchRoll()[0], want);
+		float absGap = Math.AbsFloat(gap);
+
+		CharacterControllerComponent controller = Controller(body);
+		if (!controller)
+			return;
+
+		float headingRad = HeadingRadians(want);
+		CharacterInputContext input = controller.GetInputContext();
+		if (input && absGap >= COVER_SPRINT_INPUT_DEG)
+			input.SetHeadingAngle(headingRad);
+
+		bool sprinting = controller.IsSprinting();
+		if (
+			(!sprinting && absGap >= COVER_SPRINT_INPUT_DEG) ||
+			(sprinting && absGap >= COVER_SPRINT_CORNER_DEG)
+		)
+			controller.SetHeadingAngle(headingRad, true);
+	}
+
+	protected static bool BoundSprintPathDir(IEntity body, out vector dir)
+	{
+		dir = vector.Zero;
+		if (!body)
+			return false;
+
+		vector origin = body.GetOrigin();
+		vector pathPoint;
+		if (s_BoundSprintGoal.Contains(body))
+		{
+			if (!CoverSprintPathToGoal(body, origin, s_BoundSprintGoal.Get(body), pathPoint))
+				return false;
+		}
+		else
+		{
+			if (!CoverSprintPathPoint(body, pathPoint))
+				return false;
+		}
+
+		dir = pathPoint - origin;
+		dir[1] = 0;
+		return dir.Length() > 0.1;
 	}
 
 	protected static void HaltBodyMove(IEntity body)
@@ -6948,7 +7409,11 @@ class KK_GarrisonHold
 	{
 		if (
 			!GetGame() ||
-			(s_CoverScramble.Count() == 0 && s_CloseTransition.Count() == 0)
+			(
+				s_CoverScramble.Count() == 0 &&
+				s_BoundSprint.Count() == 0 &&
+				s_CloseTransition.Count() == 0
+			)
 		)
 		{
 			s_bCloseContactPumping = false;
@@ -6966,31 +7431,60 @@ class KK_GarrisonHold
 			if (!body || !IsAttackSearch(body) || IsDown(body))
 			{
 				s_CoverScramble.RemoveItem(body);
+				s_CoverSprintGoal.Remove(body);
+				s_CoverMoveGoal.Remove(body);
 				continue;
 			}
 
-			if (CannotShoot(body))
+			if (!CannotShoot(body))
+			{
+				IEntity closeEnemy;
+				vector closeAim;
+				if (!IsBarrelBackoff(body) && SpottedWithinAttackClose(body, closeEnemy, closeAim))
+				{
+					SetCoverScramble(body, false);
+					SetCoverApproach(body, false);
+					SetBoundSprint(body, false);
+					LockSprintMove(body, false);
+					HaltBodyMove(body);
+					if (!EngageHoldActive(body, now))
+						BeginEngageHold(body, now, Math.Max(EngageInitialMs(), EngageRepeatMs()));
+					NoteOrderedSpeed(body, EMovementType.IDLE);
+					PlantForContact(body);
+					RaiseAfterSprint(body);
+					RememberEngageAim(body, closeAim);
+					HoldEngageShot(body, closeEnemy, closeAim);
+					s_CloseTransition.Set(body, now);
+					continue;
+				}
+			}
+
+			FaceCoverSprint(body);
+		}
+
+		s_ClosePollBodies.Clear();
+		foreach (IEntity bounding : s_BoundSprint)
+			s_ClosePollBodies.Insert(bounding);
+
+		foreach (IEntity body : s_ClosePollBodies)
+		{
+			if (!body)
+			{
+				s_BoundSprint.RemoveItem(body);
+				s_BoundSprintGoal.Remove(body);
+				continue;
+			}
+
+			if (IsDown(body))
+			{
+				SetBoundSprint(body, false);
+				continue;
+			}
+
+			if (IsCoverScramble(body))
 				continue;
 
-			IEntity closeEnemy;
-			vector closeAim;
-			if (IsBarrelBackoff(body) || !SpottedWithinAttackClose(body, closeEnemy, closeAim))
-				continue;
-
-			SetCoverScramble(body, false);
-			SetCoverShift(body, false);
-			SetCoverApproach(body, false);
-			SetBoundSprint(body, false);
-			LockSprintMove(body, false);
-			HaltBodyMove(body);
-			if (!EngageHoldActive(body, now))
-				BeginEngageHold(body, now, Math.Max(EngageInitialMs(), EngageRepeatMs()));
-			NoteOrderedSpeed(body, EMovementType.IDLE);
-			PlantForContact(body);
-			RaiseAfterSprint(body);
-			RememberEngageAim(body, closeAim);
-			HoldEngageShot(body, closeEnemy, closeAim);
-			s_CloseTransition.Set(body, now);
+			FaceBoundSprint(body);
 		}
 
 		s_ClosePollBodies.Clear();
@@ -7017,7 +7511,11 @@ class KK_GarrisonHold
 				s_CloseTransition.Remove(body);
 		}
 
-		if (s_CoverScramble.Count() == 0 && s_CloseTransition.Count() == 0)
+		if (
+			s_CoverScramble.Count() == 0 &&
+			s_BoundSprint.Count() == 0 &&
+			s_CloseTransition.Count() == 0
+		)
 		{
 			s_bCloseContactPumping = false;
 			return;
@@ -7053,21 +7551,12 @@ class KK_GarrisonHold
 			s_LaneBlockedAt.Remove(body);
 	}
 
-	// A blocked lane while he is walking to the next cover does not start
-	// the clock. An open lane ends that walk, so the next pass can plant
-	// and shoot.
+	// A blocked shot starts the lane clock. A bound, an engage plant, or
+	// an open lane clears it.
 	protected static void NoteEngageLane(IEntity body, bool blocked)
 	{
 		if (!body)
 			return;
-
-		if (s_CoverShift.Contains(body))
-		{
-			if (!blocked)
-				s_CoverShift.RemoveItem(body);
-
-			return;
-		}
 
 		// A bound is already a move. The clock is the time he spends
 		// stopped on a spot the round cannot leave.
@@ -8521,7 +9010,7 @@ class KK_GarrisonHold
 		// A step is still carrying him. Writing the heading here yaws him
 		// onto the man, the move yaws him back, and that lasts until the
 		// contact ends.
-		if (AttackTraveling(body) || IsCoverShift(body) || IsCoverApproach(body) || !LifeStanding(controller))
+		if (AttackTraveling(body) || IsCoverApproach(body) || !LifeStanding(controller))
 			return point;
 
 		vector flat = point - body.GetOrigin();
@@ -8857,11 +9346,13 @@ class KK_GarrisonHold
 			// on top of that request runs the same way, off the waypoint.
 			LockSprintMove(body, true);
 			ReleaseCombatAim(body);
+			EnsureCloseContactPump();
 			return;
 		}
 
 		bool wasSprinting = s_BoundSprint.Contains(body);
 		s_BoundSprint.RemoveItem(body);
+		s_BoundSprintGoal.Remove(body);
 		if (wasSprinting)
 			LockSprintMove(body, false);
 		// A stored sprint look is the next step. Cancelling it while he
@@ -8967,7 +9458,6 @@ class KK_GarrisonHold
 	}
 
 	// Drops a stored sprint look without touching the current look action.
-	// The cover dash cancels that look itself so the move can face the path.
 	static void ClearSprintLook(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
@@ -8987,9 +9477,9 @@ class KK_GarrisonHold
 		return true;
 	}
 
-	// Where the sprint should look. A moving body faces its travel, so a
+	// Where the bound sprint should look. A moving body faces its travel, so a
 	// bend in the path does not leave him aimed at the man he left.
-	// Before he is moving, the stored lane is the cover spot.
+	// Before he is moving, the stored lane is the bound goal.
 	static bool SprintFacing(IEntity soldier, out vector look)
 	{
 		look = vector.Zero;
@@ -9273,7 +9763,7 @@ class KK_GarrisonHold
 			return;
 
 		IEntity body = CharacterBody(soldier);
-		if (!body || SprintBeforeReload(body) || IsReloadBashing(body))
+		if (!body || SprintBeforeReload(body) || IsReloadBashing(body) || IsCoverScramble(body))
 			return;
 
 		SCR_AIUtilityComponent utility = UtilityOf(body);
@@ -14744,72 +15234,6 @@ class KK_GarrisonHold
 		return true;
 	}
 
-	// Short tactical RUN nudge toward cover while MoveIndividually is still
-	// spinning up, keeping the rifle raised so the soldier starts moving
-	// out of danger immediately instead of hesitating.
-	static bool NudgeTowardCover(IEntity soldier, vector spot, vector aimPos)
-	{
-		IEntity body = CharacterBody(soldier);
-		if (!body)
-			return false;
-
-		SCR_AIUtilityComponent utility = UtilityOf(body);
-		if (!utility || !utility.m_CombatMoveState)
-			return false;
-
-		vector origin = body.GetOrigin();
-		vector delta = spot - origin;
-		delta[1] = 0;
-		float dist = delta.Length();
-		if (dist <= 0.5)
-			return false;
-
-		vector stepPos = spot;
-		if (dist > 4.0)
-		{
-			delta.Normalize();
-			stepPos = origin + (delta * 4.0);
-			stepPos[1] = spot[1];
-		}
-
-		SCR_AICombatMoveState state = utility.m_CombatMoveState;
-		SCR_AICombatMoveRequest_Move current =
-			SCR_AICombatMoveRequest_Move.Cast(state.GetRequest());
-
-		if (
-			current &&
-			current.m_eState == SCR_EAICombatMoveRequestState.EXECUTING &&
-			current.m_eDirection == SCR_EAICombatMoveDirection.CUSTOM_POS &&
-			!current.m_bTryFindCover &&
-			vector.Distance(current.m_vMovePos, stepPos) < 1.5
-		)
-		{
-			return true;
-		}
-
-		SCR_AICombatMoveRequest_Move request =
-			new SCR_AICombatMoveRequest_Move();
-
-		request.m_eReason = SCR_EAICombatMoveReason.STANDARD;
-		request.m_eUnitType = SCR_EAICombatMoveUnitType.CHARACTER;
-		request.m_vMovePos = stepPos;
-		request.m_vTargetPos = aimPos;
-		request.m_eDirection = SCR_EAICombatMoveDirection.CUSTOM_POS;
-		request.m_bTryFindCover = false;
-		request.m_bFailIfNoCover = false;
-		request.m_eStanceMoving = ECharacterStance.STAND;
-		request.m_eStanceEnd = ECharacterStance.STAND;
-		request.m_eMovementType = EMovementType.RUN;
-		bool hasAim = aimPos != vector.Zero;
-		request.m_bAimAtTarget = hasAim;
-		request.m_bAimAtTargetEnd = hasAim;
-		request.m_fMoveDuration_s = 1.0;
-		request.m_vAvoidStraightPathDir = vector.Zero;
-
-		state.ApplyNewRequest(request);
-		return true;
-	}
-
 	static bool CoverSnapDone(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
@@ -16001,6 +16425,28 @@ modded class SCR_AISetWeaponRaised
 
 modded class SCR_AILookAction
 {
+	protected bool m_bKKCoverLookHeld;
+
+	// Puts the cover line on the look. The first write restarts the turn
+	// off the enemy. Later writes only move the point with him.
+	void KK_HoldCoverSprintLook(vector pos)
+	{
+		if (pos == vector.Zero)
+			return;
+
+		bool restart = !m_bKKCoverLookHeld || m_vPosition == vector.Zero;
+		// A corner moves the look a long way. The turn has to start again
+		// or the head stays on the old straight line.
+		if (!restart && vector.Distance(m_vPosition, pos) > 3)
+			restart = true;
+
+		m_vPosition = pos;
+		m_fPriority = KK_GarrisonHold.PATH_LOOK_PRIORITY;
+		m_fDuration = 8;
+		m_bCancelLook = false;
+		m_bRestartLook = m_bRestartLook || restart;
+	}
+
 	// LookAt restarts a turn that has not finished. A shot check does that
 	// every pass, so the rifle never arrives on the target. Move the point
 	// and leave a restart that already started this look.
@@ -16038,7 +16484,7 @@ modded class SCR_AILookAction
 	{
 		// The snap caller already rejected a man on the ground. Checking
 		// that again here looks the controller up on every frame.
-		if (pos == vector.Zero)
+		if (pos == vector.Zero || CoverScrambleLook())
 			return;
 
 		m_bRestartLook = false;
@@ -16051,7 +16497,7 @@ modded class SCR_AILookAction
 
 	void KK_Snap(vector pos, float priority, float duration)
 	{
-		if (LookOwnerDown() || SnapClaimed())
+		if (LookOwnerDown() || SnapClaimed() || CoverScrambleLook())
 			return;
 
 		if (
@@ -16110,6 +16556,17 @@ modded class SCR_AILookAction
 
 	override void Cancel()
 	{
+		// The cover line is the look. Cancelling it leaves the last enemy
+		// facing, and the dash strafes.
+		if (CoverScrambleLook())
+			return;
+
+		if (SprintingToCover())
+		{
+			super.Cancel();
+			return;
+		}
+
 		if (PathLookBlocks() || EngageLookBlocks())
 			return;
 
@@ -16164,6 +16621,20 @@ modded class SCR_AILookAction
 			outRestartLook
 		);
 
+		if (CoverScrambleLook() || BoundSprintLook())
+		{
+			KK_HoldCoverSprintNode(
+				outCanLook,
+				outLookPos,
+				outLookDuration,
+				outCancelLook,
+				outRestartLook
+			);
+			return;
+		}
+
+		m_bKKCoverLookHeld = false;
+
 		if (SprintingToCover())
 		{
 			outCanLook = false;
@@ -16187,6 +16658,61 @@ modded class SCR_AILookAction
 		outCancelLook = false;
 		outRestartLook = false;
 		m_bRestartLook = false;
+	}
+
+	// The look tree only reads cancel while a look is active. This keeps
+	// the cover point on that look so the dash faces the route.
+	protected void KK_HoldCoverSprintNode(
+		out bool outCanLook,
+		out vector outLookPos,
+		out float outLookDuration,
+		out bool outCancelLook,
+		out bool outRestartLook)
+	{
+		vector lane;
+		IEntity body;
+		if (m_Utility)
+			body = m_Utility.m_OwnerEntity;
+
+		bool haveLane;
+		if (CoverScrambleLook())
+		{
+			haveLane = KK_GarrisonHold.CoverSprintLook(body, lane);
+			if (!haveLane && m_Utility)
+				haveLane = KK_GarrisonHold.CoverSprintLook(m_Utility.GetOwner(), lane);
+		}
+		else
+		{
+			haveLane = KK_GarrisonHold.GetSprintLook(body, lane);
+			if (!haveLane && m_Utility)
+				haveLane = KK_GarrisonHold.GetSprintLook(m_Utility.GetOwner(), lane);
+		}
+
+		if (!haveLane)
+		{
+			m_bKKCoverLookHeld = false;
+			outCanLook = false;
+			outCancelLook = true;
+			outRestartLook = false;
+			return;
+		}
+
+		bool restart = !m_bKKCoverLookHeld || outRestartLook;
+		if (!restart && vector.Distance(m_vPosition, lane) > 3)
+			restart = true;
+
+		m_bKKCoverLookHeld = true;
+		m_vPosition = lane;
+		m_fPriority = KK_GarrisonHold.PATH_LOOK_PRIORITY;
+		m_fDuration = 8;
+		m_bCancelLook = false;
+		m_bRestartLook = false;
+
+		outCanLook = true;
+		outLookPos = lane;
+		outLookDuration = 8;
+		outCancelLook = false;
+		outRestartLook = restart;
 	}
 
 	protected bool LookOwnerDown()
@@ -16215,6 +16741,9 @@ modded class SCR_AILookAction
 	protected bool EngageLookBlocks()
 	{
 		if (!m_Utility)
+			return false;
+
+		if (SprintingToCover())
 			return false;
 
 		return KK_GarrisonHold.PerceivedFireActive(m_Utility.m_OwnerEntity) ||
@@ -16252,6 +16781,14 @@ modded class SCR_AILookAction
 			(
 				KK_GarrisonHold.SprintBeforeReload(m_Utility.m_OwnerEntity) ||
 				KK_GarrisonHold.SprintBeforeReload(m_Utility.GetOwner()) ||
+				CoverScrambleLook()
+			);
+	}
+
+	protected bool CoverScrambleLook()
+	{
+		return m_Utility &&
+			(
 				KK_GarrisonHold.IsCoverScramble(m_Utility.m_OwnerEntity) ||
 				KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner())
 			);
@@ -16264,6 +16801,15 @@ modded class SCR_AILookAction
 				KK_GarrisonHold.IsBoundSprint(m_Utility.m_OwnerEntity) ||
 				KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner())
 			);
+	}
+
+	protected bool BoundSprintLook()
+	{
+		if (!BoundSprinting() || !m_Utility)
+			return false;
+
+		return !KK_GarrisonHold.EngageOwnsTurn(m_Utility.m_OwnerEntity) &&
+			!KK_GarrisonHold.EngageOwnsTurn(m_Utility.GetOwner());
 	}
 }
 
