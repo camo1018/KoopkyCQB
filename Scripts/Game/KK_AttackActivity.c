@@ -787,7 +787,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			FlatDistance(body.GetOrigin(), m_mContactCover.Get(agent)) > COVER_SNAP_REACH &&
 			!KK_GarrisonHold.CoverSprintPathReady(body, m_mContactCover.Get(agent))
 		)
-			why = "contact, shooting while the path is found";
+			why = "contact, combat moving";
 		else if (m_mContactCover.Contains(agent))
 			why = "contact, running to cover";
 		else if (mover.m_bDeviationHold)
@@ -5201,7 +5201,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float gap = 999;
 		if (have)
 			gap = FlatDistance(body.GetOrigin(), spot);
-		// Standing still for the path is not an arrival. The spot stays
+		// The combat move toward cover is not an arrival. The spot stays
 		// until the route to it is ready, or the wait times out.
 		bool pathReady = have && KK_GarrisonHold.CoverSprintPathReady(body, spot);
 		bool waitingForPath = have && !pathReady && gap > COVER_SNAP_REACH;
@@ -5682,8 +5682,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			}
 
 			KK_GarrisonHold.SetCoverSprintGoal(body, spot);
-			// Pathfinding needs the move before the route exists. Until
-			// that route ends at this cover, he stands and shoots.
+			// Pathfinding needs a move before the route exists. Until
+			// that route ends at this cover, he combat-moves toward the
+			// spot with the rifle up. The sprint starts once the path
+			// is there to steer on.
 			if (!KK_GarrisonHold.CoverSprintPathReady(body, spot))
 			{
 				KK_GarrisonHold.SetCoverScramble(body, false);
@@ -5692,14 +5694,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 				KK_GarrisonHold.LockSprintMove(body, false);
 				KK_GarrisonHold.SetCoverApproach(body, true);
 				SetContactStance(agent, ECharacterStance.STAND);
-				ApplyWeaponForSpeed(agent, EMovementType.IDLE);
+				ApplyWeaponForSpeed(agent, EMovementType.RUN);
 				KK_GarrisonHold.RaiseAfterSprint(agent);
 				if (!KK_GarrisonHold.EngageHoldWeapon(body))
 					SetWeapon(agent, true);
-				// A hard stop keeps the move from publishing its path.
-				// He can shoot, and the route is allowed to finish.
 				KK_GarrisonHold.ReleaseEngageFeet(agent);
 				KK_GarrisonHold.PressPerceivedEnemy(agent);
+				KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
 
 				IEntity pathDoor;
 				if (m_mDoors.Contains(agent))
@@ -5768,6 +5769,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 				vector pathGoal = KK_AgentMove.PastObstacle(m_Group, body, spot);
 				KK_GarrisonHold.SetCoverMoveGoal(body, pathGoal);
 
+				SCR_ChimeraAIAgent pathSoldier = SCR_ChimeraAIAgent.Cast(agent);
+				if (pathSoldier && pathSoldier.m_UtilityComponent)
+					KK_GarrisonHold.SteerToward(
+						pathSoldier.m_UtilityComponent,
+						pathGoal,
+						CoverInterest(body)
+					);
+
 				bool pathOrdered = m_mContactOrder.Contains(agent);
 				bool pathDue = !pathOrdered ||
 					!MoveBehaviorActive(agent) ||
@@ -5780,7 +5789,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 						spot,
 						m_mSoloHandlers,
 						KK_AgentMove.EnterBuildingPriorityLevel(),
-						EMovementType.SPRINT
+						EMovementType.RUN
 					)
 				)
 					m_mContactOrder.Set(agent, now);
