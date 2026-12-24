@@ -6952,6 +6952,23 @@ class KK_GarrisonHold
 		return CoverSprintPathToGoal(body, body.GetOrigin(), goal, point);
 	}
 
+	// Direction of the next path point on a route that ends at this cover.
+	static bool CoverSprintPathDir(IEntity soldier, vector goal, out vector dir)
+	{
+		dir = vector.Zero;
+		IEntity body = CharacterBody(soldier);
+		if (!body || goal == vector.Zero)
+			return false;
+
+		vector point;
+		if (!CoverSprintPathToGoal(body, body.GetOrigin(), goal, point))
+			return false;
+
+		dir = point - body.GetOrigin();
+		dir[1] = 0;
+		return dir.Length() > 0.1;
+	}
+
 	static void SetBoundSprintGoal(IEntity soldier, vector goal)
 	{
 		IEntity body = CharacterBody(soldier);

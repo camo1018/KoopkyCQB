@@ -294,7 +294,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// that sighting, and a cover path that keeps heading into him is aborted.
 	protected static const float COVER_PATH_THREAT_RANGE = 45;
 	protected static const float COVER_PATH_THREAT_DOT = 0.55;
-	// Abort a cover only when the route keeps going straight at a known
+	// Abort a cover only when the nav path keeps going straight at a known
 	// threat. A path that merely angles toward him stays on this spot.
 	protected static const float COVER_DETOUR_ABORT_RANGE = 60;
 	protected static const float COVER_DETOUR_ABORT_DOT = 0.87;
@@ -4332,8 +4332,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return velocity.Length();
 	}
 
-	// Actual travel direction while moving (catches navmesh detours around fences/doors),
-	// falling back to straight-line cover direction while starting off.
+	// Speed while going to cover. Stuck detection uses this. The threat check uses the nav path.
 	protected vector CoverTravelDir(IEntity body, vector coverSpot, out float speed)
 	{
 		speed = 0;
@@ -5242,8 +5241,18 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (ContinueBarrelBackoff(agent, body, now, spot, have))
 			return true;
 
-		bool shotLeave = have && !waitingForPath && FreshLandedShot(agent, body) &&
-			(planted || gap < COVER_SHOT_AWAY);
+		// A hit while planted still leaves. While he is still running,
+		// the same hit keeps this cover if the rest of the path ends
+		// behind it from the shooter. A new search starts only when
+		// that finish would leave him exposed or the route turns at him.
+		bool shotLeave = false;
+		if (have && !waitingForPath && FreshLandedShot(agent, body))
+		{
+			if (planted)
+				shotLeave = true;
+			else
+				shotLeave = !CoverRunWorthFinishing(body, spot);
+		}
 		if (!waitingForPath && ((planted && CoverLeaveDue(agent, body, now, kind)) || shotLeave))
 		{
 			vector leftSpot = spot;
@@ -5449,7 +5458,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			IEntity pathEnemy;
 			vector pathAim;
 			float travelSpeed;
-			vector travelDir = CoverTravelDir(body, spot, travelSpeed);
+			CoverTravelDir(body, spot, travelSpeed);
 
 			// Stuck / unreachable cover spot: if standing still for 4s while
 			// trying to reach cover (and not mid-climb), abandon this spot and
@@ -5502,7 +5511,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 						BindCoverPost(agent);
 						ordered = false;
 						wasScramble = false;
-						travelDir = CoverTravelDir(body, spot, travelSpeed);
+						CoverTravelDir(body, spot, travelSpeed);
 
 						if (SCR_BaseGameMode.KK_LogEnabled())
 							PrintFormat("KK: Attack %1 stuck going to cover, repicked %2", SoldierName(agent), spot);
@@ -5533,22 +5542,30 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			coverMoveSpeed = EMovementType.SPRINT;
 
-			bool threatInPath = have && KK_GarrisonHold.SpottedInForwardCone(
+			if (have)
+			{
+				KK_GarrisonHold.SetCoverSprintGoal(body, spot);
+				KK_GarrisonHold.SetCoverMoveGoal(body, KK_AgentMove.PastObstacle(m_Group, body, spot));
+			}
+
+			vector routeDir;
+			bool haveRoute = have && KK_GarrisonHold.CoverSprintPathDir(body, spot, routeDir);
+			bool threatInPath = haveRoute && KK_GarrisonHold.SpottedInForwardCone(
 				body,
-				travelDir,
+				routeDir,
 				COVER_PATH_THREAT_DOT,
 				COVER_PATH_THREAT_RANGE,
 				pathEnemy,
 				pathAim
 			);
 
-			// Abort only when the route keeps going straight at a known threat.
-			// An angled approach stays on this cover.
+			// Abort only when the path itself keeps going straight at a known threat.
+			// An angled route stays on this cover.
 			bool detourCool =
 				m_mCoverDetourCool.Contains(agent) &&
 				now - m_mCoverDetourCool.Get(agent) < COVER_DETOUR_COOLDOWN_MS;
 			bool movingTowardThreat = false;
-			if (!waitingForPath && !detourCool && have && travelSpeed > 0.8)
+			if (!waitingForPath && !detourCool && haveRoute)
 			{
 				vector detourThreat;
 				bool hasDetourThreat = false;
@@ -5569,7 +5586,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 					float detourDist = toDetourThreat.Length();
 					if (detourDist > 0.5 && detourDist <= COVER_DETOUR_ABORT_RANGE)
 					{
-						vector moveNorm = travelDir;
+						vector moveNorm = routeDir;
 						moveNorm[1] = 0;
 						if (moveNorm.Length() > 0.1)
 						{
@@ -6187,6 +6204,38 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		m_mShotSearchAt.Set(agent, now);
 		return true;
+	}
+
+	// Still running to this cover. Keep it when the spot shields him
+	// from the threat and the path ahead does not go straight at him.
+	protected bool CoverRunWorthFinishing(IEntity body, vector spot)
+	{
+		vector threat;
+		if (!CoverThreat(body, threat))
+			return true;
+
+		vector toCoverThreat = threat - spot;
+		toCoverThreat[1] = 0;
+		if (toCoverThreat.Length() <= 0.5)
+			return false;
+
+		toCoverThreat.Normalize();
+		if (!CoverShields(spot, toCoverThreat))
+			return false;
+
+		vector routeDir;
+		if (!KK_GarrisonHold.CoverSprintPathDir(body, spot, routeDir))
+			return true;
+
+		vector toThreat = threat - body.GetOrigin();
+		toThreat[1] = 0;
+		float threatDist = toThreat.Length();
+		if (threatDist <= 0.5 || threatDist > COVER_DETOUR_ABORT_RANGE)
+			return true;
+
+		routeDir.Normalize();
+		toThreat.Normalize();
+		return vector.Dot(routeDir, toThreat) < COVER_DETOUR_ABORT_DOT;
 	}
 
 	// Solid cover (wall, fence, building) holds until the visible threat is
