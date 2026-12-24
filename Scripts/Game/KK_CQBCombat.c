@@ -4768,6 +4768,7 @@ class KK_GarrisonHold
 
 	// Hurt, and on a clear, garrison, or attack. A live clear cluster
 	// finishes first. Anyone outside those orders keeps the normal heal.
+	// Nothing usable in the inventory means he does not enter the heal.
 	static bool CustomHealAllowed(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
@@ -4778,17 +4779,17 @@ class KK_GarrisonHold
 		{
 			if (!s_AttackHealOpen.Contains(body))
 				return false;
+		}
+		else
+		{
+			if (!OrderOwnsBehavior(body))
+				return false;
 
-			return s_HealGestureItem.Contains(body) || FindMedicalItem(body) != null;
+			if (OnClearOrder(body) && !ClearHealOpen(body))
+				return false;
 		}
 
-		if (!OrderOwnsBehavior(body))
-			return false;
-
-		if (OnClearOrder(body) && !ClearHealOpen(body))
-			return false;
-
-		return true;
+		return s_HealGestureItem.Contains(body) || FindMedicalItem(body) != null;
 	}
 
 	protected static void BackOffHeal(IEntity body, float now, float durationMs)
@@ -4964,6 +4965,9 @@ class KK_GarrisonHold
 	// only missing health.
 	protected static IEntity FindMedicalItem(IEntity body)
 	{
+		if (!body)
+			return null;
+
 		SCR_InventoryStorageManagerComponent inventory =
 			SCR_InventoryStorageManagerComponent.Cast(
 				body.FindComponent(SCR_InventoryStorageManagerComponent)
@@ -4971,8 +4975,8 @@ class KK_GarrisonHold
 		if (!inventory)
 			return null;
 
-		s_HealItems.Clear();
-		inventory.GetItems(s_HealItems);
+		array<IEntity> items = {};
+		inventory.GetItems(items);
 
 		bool bleeding = false;
 		SCR_CharacterDamageManagerComponent damage =
@@ -4984,9 +4988,9 @@ class KK_GarrisonHold
 
 		IEntity best;
 		int bestRank = 0;
-		foreach (IEntity item : s_HealItems)
+		foreach (IEntity item : items)
 		{
-			if (!item)
+			if (!MedicalItemReady(body, item, bleeding))
 				continue;
 
 			SCR_ConsumableItemComponent consumable =
@@ -4996,23 +5000,8 @@ class KK_GarrisonHold
 			if (!consumable)
 				continue;
 
-			SCR_ConsumableEffectHealthItems effect =
-				SCR_ConsumableEffectHealthItems.Cast(consumable.GetConsumableEffect());
-			if (!effect)
-				continue;
-
 			int rank = MedicalRank(consumable.GetConsumableType(), bleeding);
-			if (rank <= 0)
-				continue;
-
 			if (best && rank >= bestRank)
-				continue;
-
-			SCR_EConsumableFailReason reason;
-			if (!effect.CanApplyEffect(body, body, reason))
-				continue;
-
-			if (!effect.GetAnimationParameters(item, body))
 				continue;
 
 			best = item;
@@ -5020,6 +5009,35 @@ class KK_GarrisonHold
 		}
 
 		return best;
+	}
+
+	// The item has to be able to treat this wound right now. A used
+	// bandage, or a leftover that cannot apply, does not count.
+	protected static bool MedicalItemReady(IEntity body, IEntity item, bool bleeding)
+	{
+		if (!body || !item || item.IsDeleted())
+			return false;
+
+		SCR_ConsumableItemComponent consumable =
+			SCR_ConsumableItemComponent.Cast(
+				item.FindComponent(SCR_ConsumableItemComponent)
+			);
+		if (!consumable)
+			return false;
+
+		SCR_ConsumableEffectHealthItems effect =
+			SCR_ConsumableEffectHealthItems.Cast(consumable.GetConsumableEffect());
+		if (!effect)
+			return false;
+
+		if (MedicalRank(consumable.GetConsumableType(), bleeding) <= 0)
+			return false;
+
+		SCR_EConsumableFailReason reason;
+		if (!effect.CanApplyEffect(body, body, reason))
+			return false;
+
+		return effect.GetAnimationParameters(item, body) != null;
 	}
 
 	protected static int MedicalRank(SCR_EConsumableType type, bool bleeding)
@@ -5069,6 +5087,13 @@ class KK_GarrisonHold
 		SCR_ConsumableEffectHealthItems effect =
 			SCR_ConsumableEffectHealthItems.Cast(consumable.GetConsumableEffect());
 		if (!effect)
+			return false;
+
+		SCR_EConsumableFailReason reason;
+		if (!effect.CanApplyEffect(body, body, reason))
+			return false;
+
+		if (!effect.GetAnimationParameters(item, body))
 			return false;
 
 		return effect.ActivateEffect(body, body, item, null);
@@ -5216,15 +5241,15 @@ class KK_GarrisonHold
 		return effect.ActivateEffect(patient, medic, item, null);
 	}
 
-	// True while he should be bandaging, or a gesture is already playing.
-	// An empty inventory does not count, or he would stand in the pose
-	// with nothing to use.
 	static bool HealGesturePlaying(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
 		return body && s_HealGestureItem.Contains(body);
 	}
 
+	// True while he should be bandaging, or a gesture is already playing.
+	// An empty inventory does not count, or he would stand in the pose
+	// with nothing to use.
 	static bool HealingNow(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
