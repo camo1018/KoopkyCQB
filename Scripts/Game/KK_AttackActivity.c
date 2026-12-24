@@ -1056,6 +1056,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (ServingTreatment(agent))
 			return;
 
+		if (HoldSelfHeal(agent, mover, now))
+			return;
+
 		// Only this pair. Another pair in the fight does not stop his step.
 		// After his own fight he waits out the resume time before the step.
 		if (PairEngaging(pair))
@@ -1166,6 +1169,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!body)
 			return;
 
+		if (HoldSelfHeal(agent, mover, now))
+			return;
+
 		if (mover.m_bDeviationHold)
 		{
 			if (BeyondHeld(body.GetOrigin()))
@@ -1266,12 +1272,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		if (KK_GarrisonHold.HealingNow(agent))
-		{
-			mover.m_sFeet = "healing, holding the step";
-			HoldEngageMove(agent, mover, now);
+		if (HoldSelfHeal(agent, mover, now))
 			return;
-		}
 
 		if (AgentDoor(agent, mover.m_vGoal))
 		{
@@ -1486,11 +1488,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
-		if (KK_GarrisonHold.HealingNow(agent))
-		{
-			mover.m_sFeet = "issue skipped, healing";
+		if (HoldSelfHeal(agent, mover, now))
 			return;
-		}
 
 		if (KK_AgentMove.CrossingObstacle(agent))
 		{
@@ -1591,7 +1590,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.LockSprintMove(agent.GetControlledEntity(), false);
 		SetCrouch(agent, true);
 		ApplyWeaponForSpeed(agent, EMovementType.IDLE);
-		KK_GarrisonHold.RaiseAfterSprint(agent);
+		if (!KK_GarrisonHold.HealingNow(agent))
+			KK_GarrisonHold.RaiseAfterSprint(agent);
 	}
 
 	protected bool AgentReached(notnull AIAgent agent, notnull KK_AttackMover mover)
@@ -1944,6 +1944,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
+			if (HoldSelfHeal(agent, MoverFor(agent), now))
+				continue;
+
 			if (m_mSettledAt.Contains(agent))
 				continue;
 
@@ -2039,7 +2042,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!agent || IsReleased(agent) || KK_GarrisonHold.IsBoundSprint(agent))
 				continue;
 
-			if (KK_GarrisonHold.HealingNow(agent))
+			if (HoldSelfHeal(agent, MoverFor(agent), now))
 				continue;
 
 			IEntity body = agent.GetControlledEntity();
@@ -2732,6 +2735,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
+			if (HoldSelfHeal(agent, MoverFor(agent), now))
+				continue;
+
 			if (PairEngaging(pair))
 			{
 				if (!HoldContactCover(agent, now))
@@ -2802,6 +2808,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 				continue;
 
 			if (ServingTreatment(agent))
+				continue;
+
+			if (HoldSelfHeal(agent, MoverFor(agent), now))
 				continue;
 
 			KK_AgentMove.SetWantedSpeed(agent, speed);
@@ -3063,6 +3072,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (KK_GarrisonHold.HealingNow(agent))
 		{
 			KK_GarrisonHold.SetBoundSprint(agent, false);
+			KK_GarrisonHold.HoldForHeal(agent);
 			return;
 		}
 
@@ -3143,6 +3153,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (IsReleased(agent) || AtPointCover(agent) || ServingTreatment(agent))
 				continue;
 
+			if (KK_GarrisonHold.HealingNow(agent))
+				continue;
+
 			SetCrouch(agent, crouch);
 		}
 	}
@@ -3154,6 +3167,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		// A stance change cancels a climb. He drops back on the near side.
 		if (KK_AgentMove.CrossingObstacle(agent))
+			return;
+
+		if (KK_GarrisonHold.HealingNow(agent))
 			return;
 
 		bool wasCrouched = m_Crouched.Contains(agent);
@@ -4024,6 +4040,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
+			if (HoldSelfHeal(agent, MoverFor(agent), now))
+				continue;
+
 			// Engage planted him. That stop is not an arrival on the slot.
 			if (EngagePlantHolds(agent))
 			{
@@ -4429,6 +4448,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!CanFight(agent) || ServingTreatment(agent) || IsReleased(agent))
 				continue;
 
+			if (HoldSelfHeal(agent, MoverFor(agent), now))
+				continue;
+
 			IEntity body = agent.GetControlledEntity();
 			if (!body)
 				continue;
@@ -4776,6 +4798,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
+			if (HoldSelfHeal(agent, MoverFor(agent), now))
+				continue;
+
 			UseCoverHold(agent, now);
 		}
 	}
@@ -5112,6 +5137,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	{
 		IEntity body = agent.GetControlledEntity();
 		if (!body)
+			return true;
+
+		if (HoldSelfHeal(agent, MoverFor(agent), now))
 			return true;
 
 		// A dry gun cannot take the shoot-first plant. Keep him pinned if
@@ -7345,6 +7373,24 @@ class KK_AttackActivity : SCR_AIActivityBase
 		clocks.Set(agent, clocks.Get(agent) + m_fEvalDt);
 	}
 
+	// The debug state is already "healing". Stop the step, drop the rifle,
+	// and keep him in that hold so the self-heal can actually start.
+	protected bool HoldSelfHeal(AIAgent agent, KK_AttackMover mover, float now)
+	{
+		if (!agent || !KK_GarrisonHold.HealingNow(agent))
+			return false;
+
+		if (mover)
+		{
+			mover.m_sFeet = "healing, holding the step";
+			HoldEngageMove(agent, mover, now);
+		}
+
+		KK_GarrisonHold.HoldForHeal(agent);
+		KK_GarrisonHold.TickCustomHeal(agent);
+		return true;
+	}
+
 	// Freeze the step, pause, and stuck clocks for one soldier. The plant
 	// is not an arrival and not a pathing stall.
 	protected void HoldEngageMove(AIAgent agent, KK_AttackMover mover, float now)
@@ -7509,6 +7555,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 				continue;
 
 			if (ServingTreatment(agent))
+				continue;
+
+			if (HoldSelfHeal(agent, MoverFor(agent), now))
 				continue;
 
 			KK_AgentMove.Issue(
@@ -7681,6 +7730,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			foreach (AIAgent agent : pair.m_aAgents)
 			{
 				if (!agent || !agent.GetControlledEntity() || ServingTreatment(agent))
+					continue;
+
+				if (HoldSelfHeal(agent, MoverFor(agent), now))
 					continue;
 
 				ReleaseCoverHold(agent);
@@ -8578,6 +8630,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!body)
 			return;
 
+		if (raised && KK_GarrisonHold.HealingNow(agent))
+			return;
+
 		CharacterControllerComponent controller =
 			CharacterControllerComponent.Cast(
 				body.FindComponent(CharacterControllerComponent)
@@ -9178,6 +9233,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 					SlideAgentClock(m_mReturnAt, agent);
 					continue;
 				}
+
+				if (HoldSelfHeal(agent, MoverFor(agent), now))
+					continue;
 
 				if (
 					m_mReturnAt.Contains(agent) &&

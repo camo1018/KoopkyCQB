@@ -4825,7 +4825,7 @@ class KK_GarrisonHold
 				SetBoundSprint(body, false);
 			if (controller.IsWeaponRaised())
 				LeaveWeaponForHeal(body);
-			ReleaseHealHold(body);
+			HoldForHeal(body);
 			return;
 		}
 
@@ -5280,6 +5280,24 @@ class KK_GarrisonHold
 			return;
 
 		RequestWeaponStance(body, false);
+
+		// Attack raises the rifle through the controller and can skip the
+		// stance tracker. A refused lower would leave it up, and the
+		// bandage never starts.
+		if (controller && controller.IsWeaponRaised())
+		{
+			float lowerAt = -1;
+			if (s_LowerSentAt.Contains(body))
+				lowerAt = s_LowerSentAt.Get(body);
+
+			if (lowerAt < 0 || WorldTime() - lowerAt >= 500)
+			{
+				controller.SetWeaponRaised(false);
+				s_LowerSentAt.Set(body, WorldTime());
+				s_MoveWeaponUp.RemoveItem(body);
+				s_RaiseSettled.RemoveItem(body);
+			}
+		}
 	}
 
 	static void SetGarrisonPost(IEntity soldier, bool holding)
@@ -9826,7 +9844,7 @@ class KK_GarrisonHold
 	static void RaiseAfterSprint(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
-		if (!body)
+		if (!body || YieldsWeaponForHeal(body))
 			return;
 
 		SetBoundSprint(body, false);
@@ -15421,6 +15439,17 @@ modded class SCR_AIAttackBehavior
 			return 0;
 		}
 
+		// The heal owns his hands and feet. The attack would raise the
+		// rifle and walk him off the bandage.
+		if (
+			KK_GarrisonHold.HealingNow(character) ||
+			KK_GarrisonHold.HealingNow(agentEntity)
+		)
+		{
+			m_bUseCombatMove = false;
+			return 0;
+		}
+
 		// A bound sprint or cover scramble is a sprint to the next spot.
 		// The attack aims that step, and the aimed step walks.
 		if (
@@ -17107,7 +17136,8 @@ modded class SCR_AICharacterSetMovementSpeed
 			IEntity healer = body;
 			if (!healer)
 				healer = owner;
-			KK_GarrisonHold.ReleaseHealHold(healer);
+			KK_GarrisonHold.HoldForHeal(healer);
+			return result;
 		}
 
 		KK_GarrisonHold.RestoreOrderedSpeed(body);
