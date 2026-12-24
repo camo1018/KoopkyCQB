@@ -2095,7 +2095,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (now - pair.m_fLastOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
 			IssuePair(pair, speed, now);
 		else
-			SetPairSpeed(pair, speed);
+			SetPairSpeed(pair, speed, now);
 	}
 
 	protected void Nudge(
@@ -2800,7 +2800,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		pair.m_fLastOrderAt = now;
 	}
 
-	protected void SetPairSpeed(notnull KK_AttackPair pair, EMovementType speed)
+	protected void SetPairSpeed(notnull KK_AttackPair pair, EMovementType speed, float now)
 	{
 		foreach (AIAgent agent : pair.m_aAgents)
 		{
