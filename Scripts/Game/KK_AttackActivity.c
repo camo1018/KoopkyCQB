@@ -294,13 +294,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// that sighting, and a cover path that keeps heading into him is aborted.
 	protected static const float COVER_PATH_THREAT_RANGE = 45;
 	protected static const float COVER_PATH_THREAT_DOT = 0.55;
-	// If actual movement keeps heading into a known threat within this range
-	// for this long (e.g. a navmesh detour around a fence), abort that cover.
+	// Abort a cover only when the route keeps going straight at a known
+	// threat. A path that merely angles toward him stays on this spot.
 	protected static const float COVER_DETOUR_ABORT_RANGE = 60;
-	protected static const float COVER_DETOUR_ABORT_DOT = 0.45;
-	protected static const float COVER_DETOUR_ABORT_MS = 500;
+	protected static const float COVER_DETOUR_ABORT_DOT = 0.87;
+	protected static const float COVER_DETOUR_ABORT_MS = 1500;
 	protected static const float COVER_DETOUR_COOLDOWN_MS = 4000;
-	protected static const float COVER_STUCK_ABORT_MS = 2000;
+	protected static const float COVER_STUCK_ABORT_MS = 4000;
+	// Pathfinding can take longer than a stall. Keep this spot while the
+	// route is still being found.
+	protected static const float COVER_PATH_WAIT_MS = 8000;
 	protected static const float COVER_BARREL_BACKOFF_MS = 400;
 	protected static const float COVER_BACKOFF_SETTLE_MS = 1200;
 	protected static const float COVER_BARREL_BACKOFF_COOL_MS = 2000;
@@ -5127,20 +5130,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		vector spot;
 		bool have = m_mContactCover.Contains(agent);
-		if (have && KK_GarrisonHold.EngageLaneBlocked(agent, COVER_LANE_STUCK_MS))
-		{
-			RememberLeftCover(agent);
-			ReleaseCoverPost(agent);
-			m_mContactCover.Remove(agent);
-			m_mContactWall.Remove(agent);
-			m_mContactKind.Remove(agent);
-			m_mContactOrder.Remove(agent);
-			KK_GarrisonHold.ClearEngageLaneBlock(agent);
-			m_BarrelStand.RemoveItem(agent);
-			ClearBarrelBackoffState(agent);
-			have = false;
-		}
-
 		vector wall;
 		int kind = 0;
 		if (have)
@@ -5150,8 +5139,28 @@ class KK_AttackActivity : SCR_AIActivityBase
 				wall = m_mContactWall.Get(agent);
 			if (m_mContactKind.Contains(agent))
 				kind = m_mContactKind.Get(agent);
+
+			// A blocked lane is a reason to leave cover he is already on.
+			// While he is still going there, the spot stays.
+			if (
+				FlatDistance(body.GetOrigin(), spot) <= CoverStick() &&
+				KK_GarrisonHold.EngageLaneBlocked(agent, COVER_LANE_STUCK_MS)
+			)
+			{
+				RememberLeftCover(agent);
+				ReleaseCoverPost(agent);
+				m_mContactCover.Remove(agent);
+				m_mContactWall.Remove(agent);
+				m_mContactKind.Remove(agent);
+				m_mContactOrder.Remove(agent);
+				KK_GarrisonHold.ClearEngageLaneBlock(agent);
+				m_BarrelStand.RemoveItem(agent);
+				ClearBarrelBackoffState(agent);
+				have = false;
+			}
 		}
-		else
+
+		if (!have)
 		{
 			float shotAway = 0;
 			if (FreshLandedShot(agent, body))
@@ -5197,18 +5206,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		// until the route to it is ready, or the wait times out.
 		bool pathReady = have && KK_GarrisonHold.CoverSprintPathReady(body, spot);
 		bool waitingForPath = have && !pathReady && gap > COVER_SNAP_REACH;
-		if (waitingForPath)
-		{
-			bool sameSpot =
-				m_mCoverPathWaitSpot.Contains(agent) &&
-				vector.DistanceSq(m_mCoverPathWaitSpot.Get(agent), spot) < 0.01;
-			if (!sameSpot || !m_mCoverPathWaitAt.Contains(agent))
-			{
-				m_mCoverPathWaitAt.Set(agent, now);
-				m_mCoverPathWaitSpot.Set(agent, spot);
-			}
-		}
-		else
+		if (!waitingForPath)
 		{
 			m_mCoverPathWaitAt.Remove(agent);
 			m_mCoverPathWaitSpot.Remove(agent);
@@ -5453,7 +5451,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			float travelSpeed;
 			vector travelDir = CoverTravelDir(body, spot, travelSpeed);
 
-			// Stuck / unreachable cover spot: if standing still for 2s while
+			// Stuck / unreachable cover spot: if standing still for 4s while
 			// trying to reach cover (and not mid-climb), abandon this spot and
 			// pick another (or plant and fight with rifle raised).
 			if (have && !waitingForPath && travelSpeed <= 0.25 && !KK_AgentMove.CrossingObstacle(agent))
@@ -5544,9 +5542,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 				pathAim
 			);
 
-			// Actual navmesh route is carrying him straight toward a known threat
-			// (visible enemy, squad threat, or incoming fire): abort this cover
-			// spot and pick a safer one (or plant and fight).
+			// Abort only when the route keeps going straight at a known threat.
+			// An angled approach stays on this cover.
 			bool detourCool =
 				m_mCoverDetourCool.Contains(agent) &&
 				now - m_mCoverDetourCool.Get(agent) < COVER_DETOUR_COOLDOWN_MS;
@@ -5672,9 +5669,41 @@ class KK_AttackActivity : SCR_AIActivityBase
 			// that route ends at this cover, he stands and shoots.
 			if (!KK_GarrisonHold.CoverSprintPathReady(body, spot))
 			{
+				KK_GarrisonHold.SetCoverScramble(body, false);
+				KK_GarrisonHold.SetCoverSnap(body, false);
+				KK_GarrisonHold.SetBoundSprint(body, false);
+				KK_GarrisonHold.LockSprintMove(body, false);
+				KK_GarrisonHold.SetCoverApproach(body, true);
+				SetContactStance(agent, ECharacterStance.STAND);
+				ApplyWeaponForSpeed(agent, EMovementType.IDLE);
+				KK_GarrisonHold.RaiseAfterSprint(agent);
+				if (!KK_GarrisonHold.EngageHoldWeapon(body))
+					SetWeapon(agent, true);
+				// A hard stop keeps the move from publishing its path.
+				// He can shoot, and the route is allowed to finish.
+				KK_GarrisonHold.ReleaseEngageFeet(agent);
+				KK_GarrisonHold.PressPerceivedEnemy(agent);
+
+				IEntity pathDoor;
+				if (m_mDoors.Contains(agent))
+					pathDoor = m_mDoors.Get(agent);
+				bool pathDoorWait = KK_DoorAssist.Handle(agent, spot, pathDoor);
+				m_mDoors.Set(agent, pathDoor);
+				if (pathDoorWait)
+					return true;
+
+				bool sameSpot =
+					m_mCoverPathWaitSpot.Contains(agent) &&
+					vector.DistanceSq(m_mCoverPathWaitSpot.Get(agent), spot) < 0.01;
+				if (!sameSpot || !m_mCoverPathWaitAt.Contains(agent))
+				{
+					m_mCoverPathWaitAt.Set(agent, now);
+					m_mCoverPathWaitSpot.Set(agent, spot);
+				}
+
 				if (
 					m_mCoverPathWaitAt.Contains(agent) &&
-					now - m_mCoverPathWaitAt.Get(agent) >= COVER_STUCK_ABORT_MS
+					now - m_mCoverPathWaitAt.Get(agent) >= COVER_PATH_WAIT_MS
 				)
 				{
 					m_mCoverPathWaitAt.Remove(agent);
@@ -5718,29 +5747,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 						return true;
 					}
 				}
-
-				KK_GarrisonHold.SetCoverScramble(body, false);
-				KK_GarrisonHold.SetCoverSnap(body, false);
-				KK_GarrisonHold.SetBoundSprint(body, false);
-				KK_GarrisonHold.LockSprintMove(body, false);
-				KK_GarrisonHold.SetCoverApproach(body, true);
-				SetContactStance(agent, ECharacterStance.STAND);
-				ApplyWeaponForSpeed(agent, EMovementType.IDLE);
-				KK_GarrisonHold.RaiseAfterSprint(agent);
-				if (!KK_GarrisonHold.EngageHoldWeapon(body))
-					SetWeapon(agent, true);
-				// A hard stop keeps the move from publishing its path.
-				// He can shoot, and the route is allowed to finish.
-				KK_GarrisonHold.ReleaseEngageFeet(agent);
-				KK_GarrisonHold.PressPerceivedEnemy(agent);
-
-				IEntity pathDoor;
-				if (m_mDoors.Contains(agent))
-					pathDoor = m_mDoors.Get(agent);
-				bool pathDoorWait = KK_DoorAssist.Handle(agent, spot, pathDoor);
-				m_mDoors.Set(agent, pathDoor);
-				if (pathDoorWait)
-					return true;
 
 				vector pathGoal = KK_AgentMove.PastObstacle(m_Group, body, spot);
 				KK_GarrisonHold.SetCoverMoveGoal(body, pathGoal);
