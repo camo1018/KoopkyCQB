@@ -110,6 +110,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// still sees the threat does not count.
 	protected ref map<AIAgent, vector> m_mHealCover = new map<AIAgent, vector>();
 	protected ref map<AIAgent, float> m_mHealCoverStillAt = new map<AIAgent, float>();
+	protected ref map<AIAgent, float> m_mHealCoverOrder = new map<AIAgent, float>();
 	// Flat direction from the man toward the wall he took. The lean uses it.
 	protected ref map<AIAgent, vector> m_mContactWall = new map<AIAgent, vector>();
 	// 3 building, 2 tall object, 1 road or ground, missing when he has no spot.
@@ -588,14 +589,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 				vector goal;
 				vector reloadGoal;
+				bool healCover = m_mHealCover.Contains(agent);
 				bool reloadCover = KK_GarrisonHold.AttackReloadGoal(agent.GetControlledEntity(), reloadGoal);
-				thought.m_bCover = reloadCover || m_mContactCover.Contains(agent);
+				thought.m_bCover = healCover || reloadCover || m_mContactCover.Contains(agent);
 				thought.m_bHasGoal = WantedGoal(agent, pair, goal);
 				thought.m_vGoal = goal;
 				if (thought.m_bHasGoal)
 				{
 					string kind = "step";
-					if (reloadCover)
+					if (healCover)
+						kind = "heal cover";
+					else if (reloadCover)
 						kind = "reload cover";
 					else if (thought.m_bCover)
 						kind = "cover";
@@ -714,10 +718,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 			m_aThoughtShapes.Clear();
 	}
 
-	// Cover while he has a spot. Otherwise the slot he was ordered on the step.
+	// Heal cover while he has a spot, then reload cover or fighting cover.
+	// Otherwise the slot he was ordered on the step.
 	protected bool WantedGoal(notnull AIAgent agent, notnull KK_AttackPair pair, out vector goal)
 	{
 		goal = vector.Zero;
+		if (m_mHealCover.Contains(agent))
+		{
+			goal = m_mHealCover.Get(agent);
+			return true;
+		}
+
 		IEntity body = agent.GetControlledEntity();
 		if (body && KK_GarrisonHold.AttackReloadGoal(body, goal))
 			return true;
@@ -7529,8 +7540,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent || !agent.GetControlledEntity())
 			return false;
 
-		if (KK_GarrisonHold.HealGesturePlaying(agent))
-			return false;
+		if (KK_GarrisonHold.HealStarted(agent) || KK_GarrisonHold.HealGesturePlaying(agent))
+			return true;
 
 		if (!KK_GarrisonHold.CanSelfHeal(agent))
 		{
@@ -7550,9 +7561,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return false;
 		}
 
-		if (AtHealCover(agent))
-			return false;
-
 		return HoldHealCover(agent, now);
 	}
 
@@ -7566,7 +7574,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return false;
 
 		vector spot = m_mHealCover.Get(agent);
-		if (FlatDistance(body.GetOrigin(), spot) > CoverStick())
+		if (FlatDistance(body.GetOrigin(), spot) > COVER_SNAP_REACH)
+			return false;
+
+		if (ObstacleBetweenCover(body, spot))
 			return false;
 
 		return HealSpotHidden(body, body.GetOrigin());
@@ -7581,7 +7592,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent)
 			return false;
 
-		if (KK_GarrisonHold.HealStillOpen(agent))
+		if (KK_GarrisonHold.HealStillOpen(agent) || KK_GarrisonHold.HealStarted(agent))
 			return true;
 
 		if (!KK_GarrisonHold.CanSelfHeal(agent))
@@ -7610,10 +7621,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!body)
 			return true;
 
+		bool healingHere = KK_GarrisonHold.HealStarted(body);
+
 		if (!m_mHealCover.Contains(agent))
 		{
 			vector spot;
-			if (HealSpotHidden(body, body.GetOrigin()))
+			if (healingHere || HealSpotHidden(body, body.GetOrigin()))
 				spot = body.GetOrigin();
 			else if (!PickHealCover(body, spot))
 			{
@@ -7627,23 +7640,49 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		vector goal = m_mHealCover.Get(agent);
-		if (!HealSpotHidden(body, goal) && FlatDistance(body.GetOrigin(), goal) <= CoverStick())
+		float gap = FlatDistance(body.GetOrigin(), goal);
+		if (!healingHere && !HealSpotHidden(body, goal) && gap <= CoverStick())
 		{
-			m_mHealCover.Remove(agent);
-			return true;
+			if (HealSpotHidden(body, body.GetOrigin()))
+			{
+				goal = body.GetOrigin();
+				m_mHealCover.Set(agent, goal);
+				gap = 0;
+			}
+			else
+			{
+				ClearHealCover(agent);
+				return true;
+			}
 		}
 
-		float gap = FlatDistance(body.GetOrigin(), goal);
-		if (gap > CoverStick())
+		if (healingHere)
+			gap = 0;
+
+		bool clearToSpot =
+			gap <= CoverStick() &&
+			!KK_AgentMove.CrossingObstacle(agent) &&
+			!ObstacleBetweenCover(body, goal);
+		bool arrived =
+			healingHere ||
+			(
+				gap <= COVER_SNAP_REACH &&
+				!KK_AgentMove.CrossingObstacle(agent) &&
+				!ObstacleBetweenCover(body, goal)
+			);
+		if (!arrived)
 		{
-			if (FlatSpeed(agent) <= 0.25 && !KK_AgentMove.CrossingObstacle(agent))
+			if (
+				!clearToSpot &&
+				FlatSpeed(agent) <= 0.25 &&
+				!KK_AgentMove.CrossingObstacle(agent)
+			)
 			{
 				if (!m_mHealCoverStillAt.Contains(agent))
 					m_mHealCoverStillAt.Set(agent, now);
 				else if (now - m_mHealCoverStillAt.Get(agent) >= COVER_STUCK_ABORT_MS)
 				{
-					m_mHealCover.Remove(agent);
-					m_mHealCoverStillAt.Remove(agent);
+					ClearHealCover(agent);
 					return true;
 				}
 			}
@@ -7652,19 +7691,119 @@ class KK_AttackActivity : SCR_AIActivityBase
 				m_mHealCoverStillAt.Remove(agent);
 			}
 
-			KK_GarrisonHold.SetCoverSprintGoal(body, goal);
-			KK_GarrisonHold.SetCoverMoveGoal(body, KK_AgentMove.PastObstacle(m_Group, body, goal));
-			KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
-			ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
-			KK_AgentMove.Issue(
-				this,
-				m_Group,
-				agent,
-				goal,
-				m_mSoloHandlers,
-				KK_AgentMove.EnterBuildingPriorityLevel(),
-				EMovementType.SPRINT
-			);
+			// Same run as fighting cover. Close in, the sprint drops and
+			// a combat move settles him on the spot. Farther out, he
+			// combat-moves until the path is ready, then sprints if his
+			// legs can. Injured legs stay on that combat move.
+			bool wasScramble = KK_GarrisonHold.IsCoverScramble(body);
+			EMovementType coverMoveSpeed = EMovementType.SPRINT;
+			if (clearToSpot)
+			{
+				if (gap > 1.8)
+					coverMoveSpeed = EMovementType.RUN;
+				else
+					coverMoveSpeed = EMovementType.WALK;
+
+				KK_GarrisonHold.SetCoverScramble(body, false);
+				KK_GarrisonHold.ClearSprintLook(body);
+				KK_GarrisonHold.LockSprintMove(body, false);
+				KK_GarrisonHold.ReleaseEngageFeet(agent);
+				KK_GarrisonHold.SetPinned(body, false);
+				KK_GarrisonHold.SetCoverApproach(body, true);
+				SetContactStance(agent, ECharacterStance.STAND);
+				ApplyWeaponForSpeed(agent, coverMoveSpeed);
+				KK_AgentMove.SetWantedSpeed(agent, coverMoveSpeed);
+				KK_GarrisonHold.SnapToCover(
+					body,
+					goal,
+					CoverInterest(body),
+					gap,
+					ECharacterStance.STAND
+				);
+			}
+			else
+			{
+				KK_GarrisonHold.SetCoverSprintGoal(body, goal);
+				KK_GarrisonHold.SetCoverMoveGoal(body, KK_AgentMove.PastObstacle(m_Group, body, goal));
+
+				bool sprint = KK_GarrisonHold.CanSprint(body) &&
+					KK_GarrisonHold.CoverSprintPathReady(body, goal);
+				if (!sprint)
+				{
+					coverMoveSpeed = EMovementType.RUN;
+					KK_GarrisonHold.SetCoverScramble(body, false);
+					KK_GarrisonHold.SetCoverSnap(body, false);
+					KK_GarrisonHold.SetBoundSprint(body, false);
+					KK_GarrisonHold.LockSprintMove(body, false);
+					KK_GarrisonHold.SetCoverApproach(body, true);
+					SetContactStance(agent, ECharacterStance.STAND);
+					ApplyWeaponForSpeed(agent, EMovementType.RUN);
+					KK_GarrisonHold.RaiseAfterSprint(agent);
+					if (!KK_GarrisonHold.EngageHoldWeapon(body))
+						SetWeapon(agent, true);
+					KK_GarrisonHold.ReleaseEngageFeet(agent);
+					KK_AgentMove.SetWantedSpeed(agent, EMovementType.RUN);
+
+					if (OpenCoverDoor(agent, goal))
+						return true;
+
+					vector pathGoal = KK_AgentMove.PastObstacle(m_Group, body, goal);
+					KK_GarrisonHold.SetCoverMoveGoal(body, pathGoal);
+					SCR_ChimeraAIAgent pathSoldier = SCR_ChimeraAIAgent.Cast(agent);
+					if (pathSoldier && pathSoldier.m_UtilityComponent)
+						KK_GarrisonHold.SteerToward(
+							pathSoldier.m_UtilityComponent,
+							pathGoal,
+							CoverInterest(body)
+						);
+				}
+				else
+				{
+					KK_GarrisonHold.SetCoverSnap(body, false);
+					KK_GarrisonHold.SetCoverScramble(body, true);
+					KK_GarrisonHold.LockSprintMove(body, true);
+					KK_GarrisonHold.ReleaseEngageFeet(agent);
+					KK_GarrisonHold.SetPinned(body, false);
+					KK_GarrisonHold.SetCoverApproach(body, true);
+					SetContactStance(agent, ECharacterStance.STAND);
+					KK_GarrisonHold.ReleasePerceivedEnemy(body, false);
+					KK_GarrisonHold.ReleaseCombatAim(agent);
+					ApplyWeaponForSpeed(agent, EMovementType.SPRINT);
+					KK_GarrisonHold.FaceCoverSprint(body);
+					KK_AgentMove.SetWantedSpeed(agent, EMovementType.SPRINT);
+				}
+			}
+
+			if (OpenCoverDoor(agent, goal))
+				return true;
+
+			bool ordered = m_mHealCoverOrder.Contains(agent);
+			bool modeFlipped = wasScramble != KK_GarrisonHold.IsCoverScramble(body);
+			bool stalledOrIdle = !MoveBehaviorActive(agent) || FlatSpeed(agent) <= 0.25;
+			bool due = !ordered ||
+				modeFlipped ||
+				(stalledOrIdle && now - m_mHealCoverOrder.Get(agent) >= KK_AgentMove.REISSUE_INTERVAL_MS);
+			if (!due)
+				return true;
+
+			vector moveGoal = KK_AgentMove.PastObstacle(m_Group, body, goal);
+			KK_GarrisonHold.SetCoverMoveGoal(body, moveGoal);
+			if (
+				KK_AgentMove.Issue(
+					this,
+					m_Group,
+					agent,
+					goal,
+					m_mSoloHandlers,
+					KK_AgentMove.EnterBuildingPriorityLevel(),
+					coverMoveSpeed
+				)
+			)
+			{
+				m_mHealCoverOrder.Set(agent, now);
+				if (KK_GarrisonHold.IsCoverScramble(body))
+					KK_GarrisonHold.FaceCoverSprint(body);
+			}
 			return true;
 		}
 
@@ -7674,9 +7813,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 		KK_GarrisonHold.SetCoverScramble(body, false);
 		KK_GarrisonHold.SetCoverApproach(body, false);
 		KK_GarrisonHold.SetCoverSnap(body, false);
+		KK_GarrisonHold.SetBoundSprint(body, false);
+		KK_GarrisonHold.LockSprintMove(body, false);
 		KK_GarrisonHold.SetPinned(body, true);
 		SetContactStance(agent, ECharacterStance.CROUCH);
-		ApplyWeaponForSpeed(agent, EMovementType.IDLE);
+		m_mHealCoverOrder.Remove(agent);
 		return true;
 	}
 
@@ -7687,9 +7828,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		m_mHealCover.Remove(agent);
 		m_mHealCoverStillAt.Remove(agent);
+		m_mHealCoverOrder.Remove(agent);
 	}
 
-	// Hidden from every known threat at both a crouch and a stand.
+	// Hidden from every known threat while crouched. He bandages in a
+	// crouch, so a fence or low wall that covers that pose is enough.
 	// Foliage does not count. A fighting lee that still sees the enemy
 	// is not heal cover.
 	protected bool HealSpotHidden(IEntity body, vector spot)
@@ -7701,10 +7844,10 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		foreach (vector threat : threats)
 		{
-			if (!HealRayBlocked(threat, spot, 1.45))
+			if (!HealRayBlocked(threat, spot, 1.15))
 				return false;
 
-			if (!HealRayBlocked(threat, spot, 0.95))
+			if (!HealRayBlocked(threat, spot, 0.75))
 				return false;
 		}
 
@@ -8962,6 +9105,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mContactCover.Clear();
 		m_mHealCover.Clear();
 		m_mHealCoverStillAt.Clear();
+		m_mHealCoverOrder.Clear();
 		m_mLeftCover.Clear();
 		m_mLeftCoverAt.Clear();
 		m_mContactWall.Clear();
@@ -9119,6 +9263,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_mCoverStillAt.Clear();
 		m_mCoverPathWaitAt.Clear();
 		m_mCoverPathWaitSpot.Clear();
+		m_mHealCover.Clear();
+		m_mHealCoverStillAt.Clear();
+		m_mHealCoverOrder.Clear();
 		m_mDynamicSpeed.Clear();
 		m_mNearbyCover.Clear();
 		m_mNearbyCoverAt.Clear();
