@@ -1395,6 +1395,17 @@ class KK_GarrisonHold
 		return LifeIsDown(Controller(soldier));
 	}
 
+	// A heal cannot continue on a dead, unconscious, or incapacitated man.
+	static bool HealLifeStopped(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		CharacterControllerComponent controller = Controller(body);
+		if (!controller || controller.IsDead())
+			return true;
+
+		return IsDown(body);
+	}
+
 	protected static bool LifeIsDown(CharacterControllerComponent controller)
 	{
 		if (!controller || controller.IsDead())
@@ -4555,9 +4566,6 @@ class KK_GarrisonHold
 	// A garrison hold. Binoculars are allowed only here.
 	protected static ref set<IEntity> s_GarrisonPost = new set<IEntity>();
 
-	protected static const float CLEAR_HEAL_HOLD_MS = 30000;
-	protected static const float CLEAR_HEAL_START_MS = 2500;
-
 	protected static ref map<IEntity, float> s_NextHealAt = new map<IEntity, float>();
 
 	// The item whose gesture is playing. Absent means he is not in one.
@@ -4584,16 +4592,12 @@ class KK_GarrisonHold
 	// onto any step that still has a target, after this was set.
 	protected static ref map<IEntity, EMovementType> s_OrderedSpeed = new map<IEntity, EMovementType>();
 
-	// No usable item, or heal start failed repeatedly. He is not held in
-	// the heal pose until this time.
-	protected static ref map<IEntity, float> s_HealEmptyUntil = new map<IEntity, float>();
-
-	protected static ref map<IEntity, int> s_HealFailCount = new map<IEntity, int>();
-
-	protected static ref map<IEntity, float> s_HealWaitSince = new map<IEntity, float>();
-
 	protected static ref array<IEntity> s_HealItems = new array<IEntity>();
 	protected static ref set<IEntity> s_AttackHealOpen = new set<IEntity>();
+
+	// Once a self-heal has started, contact, cover, and the next order
+	// wait until the treatment is finished.
+	protected static ref set<IEntity> s_HealCommitted = new set<IEntity>();
 
 	// Clearing a house, or holding one. Attack uses neither of these.
 	static bool OnHouseOrder(IEntity soldier)
@@ -4632,6 +4636,7 @@ class KK_GarrisonHold
 
 		s_OrderBehavior.RemoveItem(body);
 		LockClearMove(body, false);
+		ReleaseIdleHeal(body);
 	}
 
 	static bool OrderOwnsBehavior(IEntity soldier)
@@ -4657,7 +4662,9 @@ class KK_GarrisonHold
 		}
 
 		s_ClearOrder.RemoveItem(body);
-		s_ClearHealSince.Remove(body);
+		if (!HealCommitted(body) && !HealGesturePlaying(body))
+			s_ClearHealSince.Remove(body);
+		ReleaseIdleHeal(body);
 	}
 
 	static bool OnClearOrder(IEntity soldier)
@@ -4695,7 +4702,7 @@ class KK_GarrisonHold
 
 	// The cluster he was clearing is done, and he still needs a bandage.
 	// The next cluster waits. The hold ends when he is patched, or when
-	// it has gone on long enough that he is going on without one.
+	// he no longer has an item that can treat the wound.
 	static void OfferClearHeal(IEntity soldier, float now)
 	{
 		IEntity body = CharacterBody(soldier);
@@ -4719,6 +4726,10 @@ class KK_GarrisonHold
 		if (!body)
 			return;
 
+		// A heal already underway finishes even if the room opens again.
+		if (HealStillOpen(body))
+			return;
+
 		s_ClearHealSince.Remove(body);
 	}
 
@@ -4728,27 +4739,15 @@ class KK_GarrisonHold
 		if (!body || !s_ClearHealSince.Contains(body))
 			return false;
 
-		float now = 0;
-		if (GetGame() && GetGame().GetWorld())
-			now = GetGame().GetWorld().GetWorldTime();
+		if (HealStillOpen(body))
+			return true;
 
-		float started = s_ClearHealSince.Get(body);
-		float limit = CLEAR_HEAL_START_MS;
-		if (s_HealGestureItem.Contains(body))
-			limit = CLEAR_HEAL_HOLD_MS;
+		if (NeedsMedical(body) && FindMedicalItem(body))
+			return true;
 
-		if (
-			!NeedsMedical(body) ||
-			now - started > limit ||
-			(!s_HealGestureItem.Contains(body) && !FindMedicalItem(body))
-		)
-		{
-			s_ClearHealSince.Remove(body);
-			ReleaseHealHold(body);
-			return false;
-		}
-
-		return true;
+		s_ClearHealSince.Remove(body);
+		ReleaseHealHold(body);
+		return false;
 	}
 
 	// Vanilla heal stays off while a clear is still in the room, and while
@@ -4778,20 +4777,83 @@ class KK_GarrisonHold
 		if (!body)
 			return;
 
-		if (open)
+		if (open || HealStillOpen(body))
 			s_AttackHealOpen.Insert(body);
 		else
 			s_AttackHealOpen.RemoveItem(body);
 	}
 
+	static void CommitHeal(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		s_HealCommitted.Insert(body);
+	}
+
+	static void ReleaseHealCommit(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		s_HealCommitted.RemoveItem(body);
+	}
+
+	static bool HealCommitted(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		return body && s_HealCommitted.Contains(body);
+	}
+
+	// Gesture still playing, or a committed heal that still has a wound
+	// and something left to treat it.
+	static bool HealStillOpen(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || HealLifeStopped(body))
+			return false;
+
+		if (s_HealGestureItem.Contains(body))
+			return true;
+
+		if (!s_HealCommitted.Contains(body))
+			return false;
+
+		return NeedsMedical(body) && FindMedicalItem(body) != null;
+	}
+
 	// Hurt, and on a clear, garrison, or attack. A live clear cluster
 	// finishes first. Anyone outside those orders keeps the normal heal.
 	// Nothing usable in the inventory means he does not enter the heal.
+	// After he commits, the heal stays allowed until the treatment is done.
 	static bool CustomHealAllowed(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
-		if (!NeedsMedical(body))
+		if (!body || HealLifeStopped(body))
+		{
+			DropDownHeal(body);
 			return false;
+		}
+
+		if (s_HealGestureItem.Contains(body))
+			return true;
+
+		if (!NeedsMedical(body))
+		{
+			ReleaseHealCommit(body);
+			return false;
+		}
+
+		if (FindMedicalItem(body) == null)
+		{
+			ReleaseHealCommit(body);
+			return false;
+		}
+
+		if (s_HealCommitted.Contains(body))
+			return true;
 
 		if (IsAttackSearch(body))
 		{
@@ -4807,18 +4869,90 @@ class KK_GarrisonHold
 				return false;
 		}
 
-		return s_HealGestureItem.Contains(body) || FindMedicalItem(body) != null;
+		return true;
 	}
 
-	protected static void BackOffHeal(IEntity body, float now, float durationMs)
+	// Body conditions the item gesture needs. High ready blocks it.
+	// Low ready still reports raised, and that pose can start the item.
+	static bool HealBodyReady(IEntity soldier)
 	{
-		s_HealFailCount.Remove(body);
-		s_HealWaitSince.Remove(body);
+		IEntity body = CharacterBody(soldier);
+		CharacterControllerComponent controller = Controller(body);
+		if (!controller)
+			return false;
+
+		if (controller.GetStance() == ECharacterStance.PRONE)
+			return false;
+
+		if (
+			controller.IsWeaponRaised() &&
+			!controller.IsPartiallyLowered()
+		)
+			return false;
+
+		if (
+			controller.IsWeaponADS() ||
+			controller.IsChangingItem() ||
+			controller.IsReloading() ||
+			controller.IsSprinting() ||
+			controller.IsUsingItem()
+		)
+			return false;
+
+		return true;
+	}
+
+	protected static void DropDownHeal(IEntity body)
+	{
+		if (!body)
+			return;
+
+		ClearHealGesture(body);
+		ReleaseHealCommit(body);
 		ReleaseHealHold(body);
-		s_HealEmptyUntil.Set(body, now + durationMs);
-		s_NextHealAt.Set(body, now + durationMs);
-		if (OnClearOrder(body))
-			CloseClearHeal(body);
+		s_NextHealAt.Remove(body);
+		s_AttackHealOpen.RemoveItem(body);
+		s_ClearHealSince.Remove(body);
+	}
+
+	// Drop a heal that never started. A gesture or a committed treatment stays.
+	static void ReleaseIdleHeal(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		if (HealLifeStopped(body))
+		{
+			DropDownHeal(body);
+			return;
+		}
+
+		if (HealStillOpen(body) || s_HealGestureItem.Contains(body))
+			return;
+
+		ReleaseHealCommit(body);
+		ReleaseHealHold(body);
+		s_NextHealAt.Remove(body);
+		s_AttackHealOpen.RemoveItem(body);
+		if (!OnClearOrder(body))
+			s_ClearHealSince.Remove(body);
+	}
+
+	// Wound and usable item are already known. The gesture has not started.
+	static bool HealPreparing(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || s_HealGestureItem.Contains(body) || s_HealCommitted.Contains(body))
+			return false;
+
+		return CustomHealAllowed(body);
+	}
+
+	// Prep and the heal itself both own his hands and feet.
+	static bool HealHolding(IEntity soldier)
+	{
+		return HealPreparing(soldier) || HealStillOpen(soldier);
 	}
 
 	static void TickCustomHeal(IEntity soldier)
@@ -4830,6 +4964,12 @@ class KK_GarrisonHold
 		if (!body)
 			return;
 
+		if (HealLifeStopped(body))
+		{
+			DropDownHeal(body);
+			return;
+		}
+
 		if (s_HealGestureItem.Contains(body))
 		{
 			WatchHealGesture(body);
@@ -4840,79 +4980,38 @@ class KK_GarrisonHold
 		// not on a clear, garrison, or attack.
 		if (!CustomHealAllowed(body))
 		{
-			s_HealFailCount.Remove(body);
-			s_HealWaitSince.Remove(body);
 			ReleaseHealHold(body);
 			return;
 		}
 
 		float now = WorldTime();
 		if (s_NextHealAt.Contains(body) && now < s_NextHealAt.Get(body))
-			return;
-
-		CharacterControllerComponent controller = Controller(body);
-		if (!controller)
-			return;
-
-		IEntity item = FindMedicalItem(body);
-		if (!item)
 		{
-			// Nothing he is carrying can treat this. Holding the pose
-			// will not grow a bandage.
-			BackOffHeal(body, now, 2000);
-			return;
-		}
-
-		// The gesture will not start while the rifle is up, a swap is
-		// playing, or he is still in the run. Drop the rifle and sprint
-		// here so the next tick can start the item without waiting on
-		// another node to lower it.
-		if (
-			controller.IsWeaponRaised() ||
-			controller.IsWeaponADS() ||
-			controller.IsChangingItem() ||
-			controller.IsReloading() ||
-			controller.IsSprinting() ||
-			controller.IsUsingItem()
-		)
-		{
-			if (!s_HealWaitSince.Contains(body))
-				s_HealWaitSince.Set(body, now);
-
-			if (now - s_HealWaitSince.Get(body) > 3000)
-			{
-				BackOffHeal(body, now, 5000);
-				return;
-			}
-
-			if (controller.IsWeaponADS())
-				controller.SetWeaponADS(false);
-			if (controller.IsSprinting())
-				SetBoundSprint(body, false);
-			if (controller.IsWeaponRaised())
-				LeaveWeaponForHeal(body);
 			HoldForHeal(body);
 			return;
 		}
 
-		s_HealWaitSince.Remove(body);
-		HoldForHeal(body);
+		IEntity item = FindMedicalItem(body);
+		if (!item)
+		{
+			ReleaseHealCommit(body);
+			ReleaseHealHold(body);
+			return;
+		}
 
-		s_HealEmptyUntil.Remove(body);
+		HoldForHeal(body);
+		if (!MedicalItemInHand(body, item))
+		{
+			if (HealBodyReady(body))
+				DrawMedicalItem(body, item);
+			return;
+		}
+
+		if (!HealBodyReady(body))
+			return;
+
 		if (!StartMedicalGesture(body, item))
 		{
-			int fails = 1;
-			if (s_HealFailCount.Contains(body))
-				fails = s_HealFailCount.Get(body) + 1;
-
-			if (fails >= 3)
-			{
-				BackOffHeal(body, now, 5000);
-				return;
-			}
-
-			s_HealFailCount.Set(body, fails);
-			ReleaseHealHold(body);
 			s_NextHealAt.Set(body, now + 400);
 			return;
 		}
@@ -4935,6 +5034,12 @@ class KK_GarrisonHold
 	// finishes. A second start while it is playing cuts the first one off.
 	protected static void WatchHealGesture(IEntity body)
 	{
+		if (HealLifeStopped(body))
+		{
+			DropDownHeal(body);
+			return;
+		}
+
 		HoldForHeal(body);
 
 		CharacterControllerComponent controller = Controller(body);
@@ -4949,7 +5054,7 @@ class KK_GarrisonHold
 		if (controller.IsUsingItem())
 		{
 			s_HealGestureSeen.Insert(body);
-			s_HealFailCount.Remove(body);
+			CommitHeal(body);
 			s_HealRecoverAt.Remove(body);
 			return;
 		}
@@ -4969,18 +5074,6 @@ class KK_GarrisonHold
 				return;
 
 			ClearHealGesture(body);
-
-			int fails = 1;
-			if (s_HealFailCount.Contains(body))
-				fails = s_HealFailCount.Get(body) + 1;
-
-			if (fails >= 3)
-			{
-				BackOffHeal(body, now, 5000);
-				return;
-			}
-
-			s_HealFailCount.Set(body, fails);
 			s_NextHealAt.Set(body, now + 400);
 			if (!CustomHealAllowed(body))
 				ReleaseHealHold(body);
@@ -5137,7 +5230,73 @@ class KK_GarrisonHold
 		if (!effect.GetAnimationParameters(item, body))
 			return false;
 
+		// TryUseItem only accepts the gadget already in the left hand.
+		if (!MedicalItemInHand(body, item))
+			return false;
+
 		return effect.ActivateEffect(body, body, item, null);
+	}
+
+	// The bandage has to be in the left hand before the gesture can start.
+	protected static bool MedicalItemInHand(IEntity body, IEntity item)
+	{
+		CharacterControllerComponent controller = Controller(body);
+		return controller && item && controller.GetAttachedGadgetAtLeftHandSlot() == item;
+	}
+
+	// Puts the medical item in the left hand. The draw itself is waited
+	// out by the caller.
+	protected static void DrawMedicalItem(IEntity body, IEntity item)
+	{
+		if (!body || !item || MedicalItemInHand(body, item))
+			return;
+
+		CharacterControllerComponent controller = Controller(body);
+		if (!controller)
+			return;
+
+		if (controller.IsChangingItem() || controller.IsUsingItem())
+			return;
+
+		// Low ready still reports raised. High ready is what keeps the
+		// hands on the rifle.
+		if (
+			controller.IsWeaponADS() ||
+			(controller.IsWeaponRaised() && !controller.IsPartiallyLowered())
+		)
+			return;
+
+		if (!controller.CanEquipGadget(item))
+			return;
+
+		SCR_GadgetManagerComponent gadgets = SCR_GadgetManagerComponent.GetGadgetManager(body);
+		if (!gadgets)
+			return;
+
+		gadgets.SetGadgetMode(item, EGadgetMode.IN_HAND);
+	}
+
+	// A leftover bandage in the hand keeps the rifle off. Put it away
+	// when the heal is over and the item is still there.
+	protected static void StowMedicalGadget(IEntity body)
+	{
+		if (!body)
+			return;
+
+		CharacterControllerComponent controller = Controller(body);
+		if (!controller)
+			return;
+
+		IEntity held = controller.GetAttachedGadgetAtLeftHandSlot();
+		if (!held)
+			return;
+
+		if (!SCR_ConsumableItemComponent.Cast(held.FindComponent(SCR_ConsumableItemComponent)))
+			return;
+
+		SCR_GadgetManagerComponent gadgets = SCR_GadgetManagerComponent.GetGadgetManager(body);
+		if (gadgets)
+			gadgets.SetGadgetMode(held, EGadgetMode.IN_STORAGE);
 	}
 
 	protected static ref set<IEntity> s_MedicDetail = new set<IEntity>();
@@ -5182,7 +5341,11 @@ class KK_GarrisonHold
 		if (controller.IsUsingItem() || controller.IsChangingItem())
 			return true;
 
-		if (controller.IsWeaponRaised() || controller.IsWeaponADS() || controller.IsSprinting())
+		if (
+			controller.IsWeaponADS() ||
+			controller.IsSprinting() ||
+			(controller.IsWeaponRaised() && !controller.IsPartiallyLowered())
+		)
 		{
 			LeaveWeaponForHeal(medicBody);
 			return false;
@@ -5191,6 +5354,12 @@ class KK_GarrisonHold
 		IEntity item = FindTreatItem(medicBody, patientBody);
 		if (!item)
 			return false;
+
+		if (!MedicalItemInHand(medicBody, item))
+		{
+			DrawMedicalItem(medicBody, item);
+			return false;
+		}
 
 		if (!ActivateTreat(patientBody, medicBody, item))
 			return false;
@@ -5289,25 +5458,6 @@ class KK_GarrisonHold
 		return body && s_HealGestureItem.Contains(body);
 	}
 
-	// True while he should be bandaging, or a gesture is already playing.
-	// An empty inventory does not count, or he would stand in the pose
-	// with nothing to use.
-	static bool HealingNow(IEntity soldier)
-	{
-		IEntity body = CharacterBody(soldier);
-		if (!body)
-			return false;
-
-		if (s_HealGestureItem.Contains(body))
-			return true;
-
-		float now = WorldTime();
-		if (s_HealEmptyUntil.Contains(body) && now < s_HealEmptyUntil.Get(body))
-			return false;
-
-		return CustomHealAllowed(body);
-	}
-
 	// Rifle down, feet stopped. Repeated while the gesture plays so a
 	// later move or raise does not cut it off.
 	static void HoldForHeal(IEntity soldier)
@@ -5326,6 +5476,11 @@ class KK_GarrisonHold
 		if (controller && controller.IsWeaponADS())
 			controller.SetWeaponADS(false);
 
+		// The item will not come out while he is flat. Stand him and leave
+		// the stance there until the heal is finished.
+		if (controller && controller.GetStance() == ECharacterStance.PRONE)
+			controller.SetStanceChange(ECharacterStanceChange.STANCECHANGE_TOERECTED);
+
 		// The plant end writes full speed every refresh. The lock has to
 		// be put back, or a hurt man keeps walking the order.
 		if (controller)
@@ -5337,7 +5492,13 @@ class KK_GarrisonHold
 	static void ReleaseHealHold(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
-		if (!body || !s_HealFootLock.Contains(body))
+		if (!body)
+			return;
+
+		if (!s_HealGestureItem.Contains(body))
+			StowMedicalGadget(body);
+
+		if (!s_HealFootLock.Contains(body))
 			return;
 
 		s_HealFootLock.RemoveItem(body);
@@ -5352,7 +5513,7 @@ class KK_GarrisonHold
 		if (!body)
 			return false;
 
-		if (HealingNow(body))
+		if (HealHolding(body))
 			return true;
 
 		// A vanilla heal on someone outside these orders is his own.
@@ -5397,14 +5558,15 @@ class KK_GarrisonHold
 
 		// Attack raises the rifle through the controller and can skip the
 		// stance tracker. A refused lower would leave it up, and the
-		// bandage never starts.
+		// bandage never starts. Another lower while this one is still
+		// playing restarts it, so the rifle never finishes coming down.
 		if (controller && controller.IsWeaponRaised())
 		{
 			float lowerAt = -1;
 			if (s_LowerSentAt.Contains(body))
 				lowerAt = s_LowerSentAt.Get(body);
 
-			if (lowerAt < 0 || WorldTime() - lowerAt >= 500)
+			if (lowerAt < 0 || WorldTime() - lowerAt >= 1200)
 			{
 				controller.SetWeaponRaised(false);
 				s_LowerSentAt.Set(body, WorldTime());
@@ -5916,7 +6078,9 @@ class KK_GarrisonHold
 		}
 
 		s_AttackSearch.RemoveItem(body);
-		s_AttackHealOpen.RemoveItem(body);
+		if (!HealStillOpen(body))
+			s_AttackHealOpen.RemoveItem(body);
+		ReleaseIdleHeal(body);
 		s_AttackReloadGoal.Remove(body);
 		s_AttackReloadAt.Remove(body);
 		s_AttackGatherAt.Remove(body);
@@ -7415,7 +7579,7 @@ class KK_GarrisonHold
 		if (
 			!body ||
 			IsDown(body) ||
-			HealingNow(body) ||
+			HealHolding(body) ||
 			IsPinned(body) ||
 			IsEngageStopped(body) ||
 			s_HealFootLock.Contains(body) ||
@@ -8359,7 +8523,7 @@ class KK_GarrisonHold
 
 		// Treatment owns his hands. A plant look would take the bandage off.
 		// A gesture already playing stays through a new contact.
-		if (s_MedicDetail.Contains(body) || HealingNow(body))
+		if (s_MedicDetail.Contains(body) || HealHolding(body))
 			return false;
 
 		if (!HasGunAmmo(body))
@@ -15126,6 +15290,11 @@ class KK_GarrisonHold
 		if (!controller || controller.IsDead() || IsDown(body))
 			return true;
 
+		// A held trigger lifts low ready back to high ready. The bandage
+		// then never gets the hands.
+		if (YieldsWeaponForHeal(body))
+			return true;
+
 		// A finished engage reload still reports the magazine as an item
 		// change. The rifle is already up. Dropping the trigger here is
 		// the silent gun after the reload.
@@ -15557,8 +15726,8 @@ modded class SCR_AIAttackBehavior
 		// The heal owns his hands and feet. The attack would raise the
 		// rifle and walk him off the bandage.
 		if (
-			KK_GarrisonHold.HealingNow(character) ||
-			KK_GarrisonHold.HealingNow(agentEntity)
+			KK_GarrisonHold.HealHolding(character) ||
+			KK_GarrisonHold.HealHolding(agentEntity)
 		)
 		{
 			m_bUseCombatMove = false;
@@ -15776,7 +15945,7 @@ modded class SCR_AICombatMoveLogicBase
 		if (owner)
 			body = owner.GetControlledEntity();
 
-		if (KK_GarrisonHold.HealingNow(body) || KK_GarrisonHold.HealingNow(owner))
+		if (KK_GarrisonHold.HealHolding(body) || KK_GarrisonHold.HealHolding(owner))
 		{
 			if (m_State && m_State.IsExecutingRequest())
 				m_State.CancelRequest();
@@ -16426,6 +16595,16 @@ modded class SCR_AISetWeaponRaised
 		if (owner && KK_AgentMove.CrossingObstacle(owner))
 			return ENodeResult.SUCCESS;
 
+		// The bandage owns the rifle before engage can raise it again.
+		if (KK_GarrisonHold.YieldsWeaponForHeal(body) || KK_GarrisonHold.YieldsWeaponForHeal(owner))
+		{
+			IEntity healer = body;
+			if (!healer)
+				healer = owner;
+			KK_GarrisonHold.LeaveWeaponForHeal(healer);
+			return ENodeResult.SUCCESS;
+		}
+
 		// Attack engage owns the rifle. The rest of this node, and the
 		// vanilla move behavior under it, lower a man who is between shots.
 		if (
@@ -16463,15 +16642,6 @@ modded class SCR_AISetWeaponRaised
 			(KK_GarrisonHold.OnCqbOrder(body) || KK_GarrisonHold.OnCqbOrder(owner))
 		)
 			return ENodeResult.SUCCESS;
-
-		if (KK_GarrisonHold.YieldsWeaponForHeal(body) || KK_GarrisonHold.YieldsWeaponForHeal(owner))
-		{
-			IEntity healer = body;
-			if (!healer)
-				healer = owner;
-			KK_GarrisonHold.LeaveWeaponForHeal(healer);
-			return ENodeResult.SUCCESS;
-		}
 
 		if (KK_GarrisonHold.IsIgnoringTargets(body) || KK_GarrisonHold.IsIgnoringTargets(owner))
 		{
@@ -17056,8 +17226,8 @@ modded class SCR_AIMoveIndividuallyBehavior
 
 		IEntity body = m_Utility.m_OwnerEntity;
 		bool healing =
-			KK_GarrisonHold.HealingNow(body) ||
-			KK_GarrisonHold.HealingNow(m_Utility.GetOwner());
+			KK_GarrisonHold.HealHolding(body) ||
+			KK_GarrisonHold.HealHolding(m_Utility.GetOwner());
 		if (!healing)
 			return false;
 
@@ -17246,7 +17416,7 @@ modded class SCR_AICharacterSetMovementSpeed
 			return result;
 		}
 
-		if (KK_GarrisonHold.HealingNow(body) || KK_GarrisonHold.HealingNow(owner))
+		if (KK_GarrisonHold.HealHolding(body) || KK_GarrisonHold.HealHolding(owner))
 		{
 			IEntity healer = body;
 			if (!healer)

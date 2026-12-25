@@ -579,12 +579,13 @@ class KK_ClearBuildingActivity : SCR_AIActivityBase
 					timerDelta = 0;
 				assignment.m_fLastTimerUpdate = currentTime;
 
-				if (KK_GarrisonHold.HealingNow(assignment.m_Agent))
+				if (KK_GarrisonHold.HealHolding(assignment.m_Agent))
 				{
 					assignment.m_fStartedAt += timerDelta;
 					assignment.m_fStillSince = currentTime;
 					assignment.m_bHealHeld = true;
 					KK_GarrisonHold.HoldForHeal(assignment.m_Agent);
+					KK_GarrisonHold.TickCustomHeal(assignment.m_Agent);
 					i--;
 					continue;
 				}

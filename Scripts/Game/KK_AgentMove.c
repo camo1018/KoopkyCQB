@@ -96,7 +96,7 @@ class KK_AgentMove
 		EMovementType movementType = EMovementType.RUN)
 	{
 		ClaimSoloHandler(group, agent, soloHandlers);
-		if (KK_GarrisonHold.HealingNow(agent))
+		if (KK_GarrisonHold.HealHolding(agent))
 			return false;
 
 		// A spotted enemy inside the close range owns his feet. No step,
@@ -215,7 +215,7 @@ class KK_AgentMove
 		notnull AIAgent agent,
 		EMovementType movementType)
 	{
-		if (KK_GarrisonHold.HealingNow(agent))
+		if (KK_GarrisonHold.HealHolding(agent))
 			return;
 
 		if (CrossingObstacle(agent))

@@ -548,7 +548,7 @@ class KK_GarrisonBuildingActivity : SCR_AIActivityBase
 				continue;
 			}
 
-			if (KK_GarrisonHold.HealingNow(assignment.m_Agent))
+			if (KK_GarrisonHold.HealHolding(assignment.m_Agent))
 			{
 				float healDelta = currentTime - assignment.m_fLastTimerUpdate;
 				if (healDelta < 0)
@@ -558,6 +558,7 @@ class KK_GarrisonBuildingActivity : SCR_AIActivityBase
 				assignment.m_fStillSince = currentTime;
 				assignment.m_fBestPathDist = -1;
 				KK_GarrisonHold.HoldForHeal(assignment.m_Agent);
+				KK_GarrisonHold.TickCustomHeal(assignment.m_Agent);
 				i--;
 				continue;
 			}
