@@ -6,6 +6,7 @@ class KK_DoorSearchStamp
 	bool m_bHaveHeading;
 	float m_fOpenAskedAt;
 	IEntity m_AskedDoor;
+	bool m_bCloseAsk;
 }
 
 class KK_DoorAssist
@@ -24,6 +25,7 @@ class KK_DoorAssist
 	protected static IEntity s_DoorEntity;
 	protected static float s_BestDistance;
 	protected static float s_Reach = 2;
+	protected static bool s_bFromRay;
 
 	protected static ref TraceParam s_Trace;
 	protected static IEntity s_TraceUser;
@@ -53,8 +55,9 @@ class KK_DoorAssist
 		s_Door = null;
 		s_DoorEntity = null;
 		s_BestDistance = s_Reach + 1.0;
+		s_bFromRay = false;
 
-		if (!TraceDoor(world, user))
+		if (!TraceDoor(world, user, false))
 			return null;
 
 		return s_DoorEntity;
@@ -78,14 +81,29 @@ class KK_DoorAssist
 		float now = world.GetWorldTime();
 
 		if (!DueForSearch(agent, s_Unit, now))
+		{
+			if (CloseAskDone(agent, openedDoor))
+			{
+				openedDoor = null;
+				return false;
+			}
+
+			if (CloseAskPending(agent, openedDoor))
+				return true;
+
 			return KnownDoorStillBlocks(openedDoor);
+		}
 
 		RememberSearch(agent, s_Unit, now);
 		s_Door = null;
 		s_DoorEntity = null;
 		s_BestDistance = s_Reach + 1.0;
+		s_bFromRay = false;
 
-		if (!TraceDoor(world, user))
+		if (CloseAskDone(agent, openedDoor))
+			openedDoor = null;
+
+		if (!TraceDoor(world, user, true))
 		{
 			if (KnownDoorStillAhead(openedDoor))
 				return true;
@@ -94,25 +112,43 @@ class KK_DoorAssist
 			return false;
 		}
 
-		if (s_Door.IsOpen() || s_Door.CanCharacterPass(PASS_WIDTH))
+		// The leaf we closed is shut beside the path. Do not open it again
+		// unless the walk ray hits it.
+		if (ClosedByUs(agent) && !s_bFromRay)
+		{
+			openedDoor = null;
+			return false;
+		}
+
+		bool closing = s_Door.IsOpen();
+		if (!closing && s_Door.CanCharacterPass(PASS_WIDTH))
 		{
 			openedDoor = null;
 			return false;
 		}
 
 		bool alreadyAsked = openedDoor == s_DoorEntity;
-		if (ShouldAskOpen(agent, alreadyAsked, now))
+		if (ShouldAsk(agent, alreadyAsked, now, closing))
 		{
 			s_Door.UseDoorAction(user);
-			RememberOpenAsk(agent, s_DoorEntity, now);
+			RememberAsk(agent, s_DoorEntity, now, closing);
 			openedDoor = s_DoorEntity;
 
 			if (SCR_BaseGameMode.KK_LogEnabled())
-				PrintFormat(
-					"KK: Opening door %1 for %2",
-					s_DoorEntity,
-					agent
-				);
+			{
+				if (closing)
+					PrintFormat(
+						"KK: Closing door %1 for %2",
+						s_DoorEntity,
+						agent
+					);
+				else
+					PrintFormat(
+						"KK: Opening door %1 for %2",
+						s_DoorEntity,
+						agent
+					);
+			}
 		}
 		else
 		{
@@ -122,19 +158,28 @@ class KK_DoorAssist
 		return true;
 	}
 
-	protected static bool ShouldAskOpen(
+	protected static bool ShouldAsk(
 		notnull AIAgent agent,
 		bool alreadyAsked,
-		float now)
+		float now,
+		bool closing)
 	{
-		if (!s_Door || s_Door.IsOpening())
+		if (!s_Door || s_Door.IsOpening() || s_Door.IsClosing())
 			return false;
 
-		if (s_Door.GetNormalizedDoorState() > 0.05)
-			return false;
+		if (closing)
+		{
+			if (!s_Door.IsOpen())
+				return false;
+		}
+		else
+		{
+			if (s_Door.GetNormalizedDoorState() > 0.05)
+				return false;
 
-		if (Math.AbsFloat(s_Door.GetControlValue()) > 0.2)
-			return false;
+			if (Math.AbsFloat(s_Door.GetControlValue()) > 0.2)
+				return false;
+		}
 
 		if (!alreadyAsked)
 			return true;
@@ -143,13 +188,17 @@ class KK_DoorAssist
 		if (!stamp || stamp.m_AskedDoor != s_DoorEntity)
 			return true;
 
+		if (stamp.m_bCloseAsk != closing)
+			return true;
+
 		return now - stamp.m_fOpenAskedAt >= OPEN_RETRY_MS;
 	}
 
-	protected static void RememberOpenAsk(
+	protected static void RememberAsk(
 		notnull AIAgent agent,
 		IEntity door,
-		float now)
+		float now,
+		bool closing)
 	{
 		KK_DoorSearchStamp stamp = s_mStamps.Get(agent);
 		if (!stamp)
@@ -160,6 +209,43 @@ class KK_DoorAssist
 
 		stamp.m_AskedDoor = door;
 		stamp.m_fOpenAskedAt = now;
+		stamp.m_bCloseAsk = closing;
+	}
+
+	protected static bool CloseAskPending(
+		notnull AIAgent agent,
+		IEntity openedDoor)
+	{
+		BaseDoorComponent door = CloseAskDoor(agent, openedDoor);
+		return door && (door.IsOpen() || door.IsClosing());
+	}
+
+	protected static bool CloseAskDone(
+		notnull AIAgent agent,
+		IEntity openedDoor)
+	{
+		BaseDoorComponent door = CloseAskDoor(agent, openedDoor);
+		return door && !door.IsOpen() && !door.IsClosing();
+	}
+
+	protected static BaseDoorComponent CloseAskDoor(
+		notnull AIAgent agent,
+		IEntity openedDoor)
+	{
+		if (!openedDoor)
+			return null;
+
+		KK_DoorSearchStamp stamp = s_mStamps.Get(agent);
+		if (!stamp || !stamp.m_bCloseAsk || stamp.m_AskedDoor != openedDoor)
+			return null;
+
+		return FindDoor(openedDoor);
+	}
+
+	protected static bool ClosedByUs(notnull AIAgent agent)
+	{
+		KK_DoorSearchStamp stamp = s_mStamps.Get(agent);
+		return stamp && stamp.m_bCloseAsk && s_Door && FindDoor(stamp.m_AskedDoor) == s_Door;
 	}
 
 	protected static bool IsEnabled()
@@ -333,7 +419,7 @@ class KK_DoorAssist
 		return heading.Length() > 0.5;
 	}
 
-	protected static bool TraceDoor(BaseWorld world, IEntity user)
+	protected static bool TraceDoor(BaseWorld world, IEntity user, bool seeOpen)
 	{
 		vector toTarget = s_Target - s_Unit;
 		toTarget[1] = 0;
@@ -357,7 +443,24 @@ class KK_DoorAssist
 		if (result >= 0.98)
 			return false;
 
+		// An open leaf on the ray is blocking the walk. Its hinge can sit
+		// off to the side, so the closed-door hinge checks do not apply.
+		if (seeOpen)
+		{
+			BaseDoorComponent openDoor = FindDoor(s_Trace.TraceEnt);
+			if (openDoor && openDoor.IsOpen())
+			{
+				s_Door = openDoor;
+				s_DoorEntity = s_Trace.TraceEnt;
+				s_bFromRay = true;
+				return true;
+			}
+		}
+
 		ConsiderDoor(s_Trace.TraceEnt);
+		if (s_Door)
+			s_bFromRay = true;
+
 		if (!s_Door)
 		{
 			vector hit = start + ((s_Trace.End - start) * result);
