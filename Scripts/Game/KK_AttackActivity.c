@@ -87,6 +87,11 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected ref map<AIAgent, IEntity> m_mDoors =
 		new map<AIAgent, IEntity>();
 	protected ref set<AIAgent> m_Crouched = new set<AIAgent>();
+	// Stance already asked for, and when that ask went out. A second ask
+	// while the body is still changing restarts the crouch or the stand.
+	protected ref map<AIAgent, ECharacterStance> m_mStanceAsk = new map<AIAgent, ECharacterStance>();
+	protected ref map<AIAgent, float> m_mStanceAskAt = new map<AIAgent, float>();
+	protected static const float STANCE_ASK_RETRY_MS = 900;
 	// A bound member who has reached his own slot. His partner may still be
 	// sprinting. The map value is the last time his stay was issued.
 	protected ref map<AIAgent, float> m_mSettledAt = new map<AIAgent, float>();
@@ -3303,7 +3308,33 @@ class KK_AttackActivity : SCR_AIActivityBase
 			CharacterControllerComponent.Cast(
 				body.FindComponent(CharacterControllerComponent)
 			);
-		if (!controller || controller.GetStance() == stance)
+		if (!controller)
+			return;
+
+		if (stance == ECharacterStance.CROUCH)
+			m_Crouched.Insert(agent);
+		else
+			m_Crouched.RemoveItem(agent);
+
+		if (controller.GetStance() == stance)
+		{
+			m_mStanceAsk.Remove(agent);
+			m_mStanceAskAt.Remove(agent);
+			return;
+		}
+
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+
+		// The reported stance stays on the old pose until the change
+		// finishes. Asking again in that window starts the motion over.
+		if (
+			m_mStanceAsk.Contains(agent) &&
+			m_mStanceAsk.Get(agent) == stance &&
+			m_mStanceAskAt.Contains(agent) &&
+			now - m_mStanceAskAt.Get(agent) < STANCE_ASK_RETRY_MS
+		)
 			return;
 
 		if (stance == ECharacterStance.PRONE)
@@ -3313,10 +3344,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		else
 			controller.SetStanceChange(ECharacterStanceChange.STANCECHANGE_TOERECTED);
 
-		if (stance == ECharacterStance.CROUCH)
-			m_Crouched.Insert(agent);
-		else
-			m_Crouched.RemoveItem(agent);
+		m_mStanceAsk.Set(agent, stance);
+		m_mStanceAskAt.Set(agent, now);
 	}
 
 	// Where a corner lean should look. A known threat, otherwise down the lane.
@@ -5571,7 +5600,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		// Close to the cover spot with no fence/wall still in the way: drop out
 		// of the sprint and hand the final step to a tactical combat move so he
-		// settles onto the exact spot.
+		// settles onto the exact spot. He stays standing for that step. The
+		// crouch waits until he has planted, or a run stands him and the next
+		// pass crouches him again.
 		bool nearCover = clearToSpot;
 		bool wasScramble = KK_GarrisonHold.IsCoverScramble(body);
 		EMovementType coverMoveSpeed = EMovementType.SPRINT;
@@ -5590,10 +5621,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.ReleaseEngageFeet(agent);
 			KK_GarrisonHold.SetPinned(body, false);
 			KK_GarrisonHold.SetCoverApproach(body, true);
-			SetContactStance(agent, ECharacterStance.CROUCH);
+			SetContactStance(agent, ECharacterStance.STAND);
 			ApplyWeaponForSpeed(agent, coverMoveSpeed);
 			KK_AgentMove.SetWantedSpeed(agent, coverMoveSpeed);
-			KK_GarrisonHold.SnapToCover(body, spot, CoverInterest(body), gap);
+			KK_GarrisonHold.SnapToCover(
+				body,
+				spot,
+				CoverInterest(body),
+				gap,
+				ECharacterStance.STAND
+			);
 		}
 		else
 		{
@@ -6946,8 +6983,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	}
 
 	// True when a solid obstacle (fence, wall, barrier) sits between the soldier
-	// and his cover spot, so he must stay standing on MoveIndividually to vault
-	// or route around it instead of crouching into SnapToCover on the wrong side.
+	// and his cover spot, so he stays on MoveIndividually to vault or route
+	// around it instead of snapping onto the spot from the wrong side.
 	protected bool ObstacleBetweenCover(IEntity body, vector spot)
 	{
 		if (!body)
@@ -8896,6 +8933,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_eApplied = pace;
 		m_iRunner = 0;
 		m_bAtPoint = false;
+		m_mStanceAsk.Clear();
+		m_mStanceAskAt.Clear();
 		m_mMovers.Clear();
 		m_Released.Clear();
 		m_mReturnAt.Clear();
@@ -9047,6 +9086,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 	protected void ReleaseSoldiers()
 	{
+		m_mStanceAsk.Clear();
+		m_mStanceAskAt.Clear();
 		EndTreatment();
 
 		for (int i = 0; i < m_mPairOf.Count(); i++)

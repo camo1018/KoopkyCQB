@@ -15494,12 +15494,13 @@ class KK_GarrisonHold
 
 	// Final tactical step onto the exact cover spot using combat move.
 	// Keeps rifle up and avoids the coarse stopping radius of MoveIndividually.
+	// The step stays standing. The crouch is for the plant after he arrives.
 	static bool SnapToCover(
 		IEntity soldier,
 		vector spot,
 		vector aimPos,
 		float gap,
-		ECharacterStance stance = ECharacterStance.CROUCH)
+		ECharacterStance stance = ECharacterStance.STAND)
 	{
 		IEntity body = CharacterBody(soldier);
 		if (!body)
