@@ -447,6 +447,17 @@ class KK_AttackActivity : SCR_AIActivityBase
 			foreach (AIAgent healAgent : healPair.m_aAgents)
 				KK_GarrisonHold.SetAttackHealOpen(healAgent, AttackHealReady(healAgent));
 		}
+
+		// Heal is opened first. Engage then sees a man who is already
+		// bandaging, or about to, and leaves his hands alone.
+		foreach (KK_AttackPair engagePair : m_aPairs)
+		{
+			if (!engagePair)
+				continue;
+
+			foreach (AIAgent engageAgent : engagePair.m_aAgents)
+				KK_GarrisonHold.PressPerceivedEnemy(engageAgent);
+		}
 		if (!medic || contact)
 			EndTreatment(contact);
 		else
@@ -1133,6 +1144,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 		}
 
+		if (HoldHealOrCover(agent, mover, now))
+			return;
+
 		// Engage owns his feet. Leave the step, pause, and stuck clock
 		// where they were until the plant ends.
 		if (EngagePlantHolds(agent))
@@ -1311,14 +1325,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (DeviationHolds(agent, mover))
 			return;
 
+		if (HoldHealOrCover(agent, mover, now))
+			return;
+
 		if (EngagePlantHolds(agent))
 		{
 			HoldEngageMove(agent, mover, now);
 			return;
 		}
-
-		if (HoldHealOrCover(agent, mover, now))
-			return;
 
 		if (AgentDoor(agent, mover.m_vGoal))
 		{
@@ -5021,6 +5035,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (ServingTreatment(agent))
 				continue;
 
+			if (HoldHealOrCover(agent, MoverFor(agent), now))
+				continue;
+
 			ReleaseCoverHold(agent);
 			if (HoldContactCover(agent, now))
 				continue;
@@ -5238,6 +5255,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// True when that hold is his move this pass.
 	protected bool HoldContactCover(AIAgent agent, float now)
 	{
+		if (agent && HoldSelfHeal(agent, MoverFor(agent), now))
+			return true;
+
 		if (!SoldierContact(agent))
 		{
 			if (agent && m_WasContact.Contains(agent))
@@ -8070,7 +8090,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		foreach (AIAgent agent : pair.m_aAgents)
 		{
-			if (!EngagePlantHolds(agent))
+			if (KK_GarrisonHold.HealHolding(agent) || !EngagePlantHolds(agent))
 				continue;
 
 			hold = true;
@@ -8231,6 +8251,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		foreach (AIAgent agent : pair.m_aAgents)
 		{
 			if (!agent || IsReleased(agent) || AtPointCover(agent) || ServingTreatment(agent))
+				continue;
+
+			if (KK_GarrisonHold.HealHolding(agent))
 				continue;
 
 			IEntity body = agent.GetControlledEntity();
@@ -8628,6 +8651,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return;
 
 		m_Released.RemoveItem(agent);
+		if (HoldHealOrCover(agent, MoverFor(agent), now))
+			return;
+
 		if (!IsTakeCover() && HoldContactCover(agent, now))
 			return;
 
@@ -8641,6 +8667,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		float now)
 	{
 		if (!agent || !agent.GetControlledEntity())
+			return;
+
+		if (HoldHealOrCover(agent, MoverFor(agent), now))
 			return;
 
 		if (EngagePlantHolds(agent))
@@ -8776,7 +8805,6 @@ class KK_AttackActivity : SCR_AIActivityBase
 			KK_GarrisonHold.SetAdvancing(agent, true);
 			KK_GarrisonHold.SetAttackSearch(agent, true);
 			KK_PerceptionBoost.ApplyRecognition(agent, m_mPerceptionFactors);
-			KK_GarrisonHold.PressPerceivedEnemy(agent);
 
 			if (m_mPairOf.Contains(agent))
 				continue;
@@ -9913,14 +9941,14 @@ class KK_AttackActivity : SCR_AIActivityBase
 				if (ReachedDestination(agent.GetControlledEntity().GetOrigin()))
 					continue;
 
+				if (HoldHealOrCover(agent, MoverFor(agent), now))
+					continue;
+
 				if (EngagePlantHolds(agent))
 				{
 					SlideAgentClock(m_mReturnAt, agent);
 					continue;
 				}
-
-				if (HoldHealOrCover(agent, MoverFor(agent), now))
-					continue;
 
 				if (
 					m_mReturnAt.Contains(agent) &&

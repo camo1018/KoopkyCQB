@@ -5624,6 +5624,10 @@ class KK_GarrisonHold
 		// A bound or take-cover dash is still flagged after the contact
 		// closes. That flag puts the sprint back and the bandage never starts.
 		SetBoundSprint(body, false);
+		SetCoverScramble(body, false);
+		SetCoverApproach(body, false);
+		ReleaseEngageFeet(body);
+		EndEngageEpisode(body, false);
 
 		CharacterControllerComponent controller = Controller(body);
 		if (controller && controller.IsWeaponADS())
@@ -6273,6 +6277,17 @@ class KK_GarrisonHold
 			return;
 		}
 
+		// A bandage owns the hands. Engage would raise the rifle and
+		// plant him, and the item never comes out.
+		if (YieldsWeaponForHeal(body) || HealHolding(body))
+		{
+			SetFireWanted(body, false);
+			SetEngageStop(body, false);
+			EndEngageEpisode(body, false);
+			ReleasePerceivedEnemy(body);
+			return;
+		}
+
 		if (IsCoverScramble(body))
 		{
 			SetFireWanted(body, false);
@@ -6304,10 +6319,10 @@ class KK_GarrisonHold
 		s_EngageUnarmed.RemoveItem(body);
 		NoteReloadPose(body);
 
-		// Hands on a bandage or a grenade report a raised rifle and then
-		// refuse the shot. The rifle has to be the current weapon first.
+		// Hands on a grenade report a raised rifle and then refuse the
+		// shot. The rifle has to be the current weapon first.
 		EnsureEngageGun(body);
-		if (YieldsWeaponForHeal(body) || !CurrentWeapon(body))
+		if (!CurrentWeapon(body))
 		{
 			SetFireWanted(body, false);
 			SetEngageStop(body, false);
@@ -6517,6 +6532,12 @@ class KK_GarrisonHold
 
 	protected static void HoldEngageShot(IEntity body, IEntity enemy, vector aim)
 	{
+		if (YieldsWeaponForHeal(body) || HealHolding(body))
+		{
+			LeaveWeaponForHeal(body);
+			return;
+		}
+
 		s_PerceivedFire.Insert(body);
 		vector point = AimPerceived(body, enemy, aim);
 		if (point != vector.Zero)
@@ -7012,6 +7033,9 @@ class KK_GarrisonHold
 			return false;
 
 		if (IsCoverScramble(body))
+			return false;
+
+		if (YieldsWeaponForHeal(body) || HealHolding(body))
 			return false;
 
 		return IsEngageStopped(body) || s_PerceivedFire.Contains(body);
@@ -7904,7 +7928,7 @@ class KK_GarrisonHold
 				continue;
 			}
 
-			if (!CannotShoot(body))
+			if (!CannotShoot(body) && !YieldsWeaponForHeal(body) && !HealHolding(body))
 			{
 				IEntity closeEnemy;
 				vector closeAim;
@@ -7961,7 +7985,14 @@ class KK_GarrisonHold
 
 		foreach (IEntity body : s_ClosePollBodies)
 		{
-			if (!body || !IsAttackSearch(body) || IsDown(body) || CannotShoot(body))
+			if (
+				!body ||
+				!IsAttackSearch(body) ||
+				IsDown(body) ||
+				CannotShoot(body) ||
+				YieldsWeaponForHeal(body) ||
+				HealHolding(body)
+			)
 			{
 				s_CloseTransition.Remove(body);
 				continue;
@@ -8659,13 +8690,20 @@ class KK_GarrisonHold
 	static bool PerceivedFireActive(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
-		return body && s_PerceivedFire.Contains(body);
+		if (!body || YieldsWeaponForHeal(body) || HealHolding(body))
+			return false;
+
+		return s_PerceivedFire.Contains(body);
 	}
 
 	// The engage episode is still open. A medic does not walk off while it is.
 	static bool EngageContactOpen(IEntity soldier)
 	{
-		return AttackContactOpen(CharacterBody(soldier));
+		IEntity body = CharacterBody(soldier);
+		if (!body || YieldsWeaponForHeal(body) || HealHolding(body))
+			return false;
+
+		return AttackContactOpen(body);
 	}
 
 	// Armed attack engage. The route contact look is not used, including
@@ -8678,7 +8716,7 @@ class KK_GarrisonHold
 
 		// Treatment owns his hands. A plant look would take the bandage off.
 		// A gesture already playing stays through a new contact.
-		if (s_MedicDetail.Contains(body) || HealHolding(body))
+		if (s_MedicDetail.Contains(body) || HealHolding(body) || YieldsWeaponForHeal(body))
 			return false;
 
 		if (!HasGunAmmo(body))
