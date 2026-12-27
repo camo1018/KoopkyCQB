@@ -69,6 +69,8 @@ These engage triggers are on by default:
 
 **Attack medic** is on by default. A nearby man leaves the push to treat a teammate who is down or cannot treat himself. In a fight they pick the same heal cover, run there the way a cover run does, wait for each other, and treat once they meet. Everyone else keeps moving. With another waypoint queued, the squad waits at the point until those men catch up and the squad has treated what it can.
 
+**Disable collision** is off by default. On an attack, a soldier keeps collision until someone is blocking him, then ignores character collision until he has walked clear. Walls, doors, and the ground stay solid. A player in the squad keeps normal collision.
+
 ## Combat
 
 **Custom CQB AI** is on by default and is strongly suggested. It replaces the normal attack while soldiers are clearing or garrisoning, and it still applies outside the building within **CQB range** (50 m by default). A soldier fires himself at the nearest enemy he can see in that range. A window or a glass pane does not hide that man. The sight trace goes through it. A wall, a frame, and another soldier still block it. He plants and shoots in place, then picks the route back up once that man is gone. On a garrison, a man past that range is left to the normal attack: it aims and sets the fire rate, and snap aim stays off. He does not leave the route to chase. A clear leaves anyone past that range alone. Between contacts he looks along the uncleared route. After the sight line breaks, **Lost contact look** keeps the rifle on the last place the man was seen before the route look returns (2 s by default). 0 looks back along the route immediately.
@@ -97,7 +99,7 @@ While a soldier is clearing, garrisoning, or attacking, **Recognition speed** re
 
 **Open doors ahead** is on by default. A soldier opens a closed door in front of him on the way to a clear point or garrison post. The squad steps out of the door's swing only when it opens toward them. **Door search reach** is how far ahead the door check looks (2 m by default). **Door search interval** is how long before another check (0.2 s by default). **Door search distance** is how far he moves before another check (0.4 m by default).
 
-**AI navigation improvements** is off by default.
+**AI navigation improvements (clear and garrison)** is off by default. It applies while clearing or garrisoning.
 
 - **Off** leaves collision and movement alone.
 - **Make Way** is experimental. A soldier who has been stopped asks the person in front to step aside.

@@ -252,6 +252,7 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 45: return mode.KK_GetPerformanceLog();
 			case 49: return mode.KK_GetAttackEngage();
 			case 54: return mode.KK_GetAttackMedic();
+			case 79: return mode.KK_GetAttackDisableCollision();
 			case 55: return mode.KK_GetAttackEngageHeardShot();
 			case 56: return mode.KK_GetAttackEngageSuspected();
 			case 57: return mode.KK_GetAttackEngageThreatening();
@@ -295,6 +296,7 @@ class KK_CQBBoolEditorAttribute : SCR_BaseEditorAttribute
 			case 45: mode.KK_SetPerformanceLog(value); break;
 			case 49: mode.KK_SetAttackEngage(value); break;
 			case 54: mode.KK_SetAttackMedic(value); break;
+			case 79: mode.KK_SetAttackDisableCollision(value); break;
 			case 55: mode.KK_SetAttackEngageHeardShot(value); break;
 			case 56: mode.KK_SetAttackEngageSuspected(value); break;
 			case 57: mode.KK_SetAttackEngageThreatening(value); break;
@@ -616,6 +618,8 @@ class KK_CQBAttrCoverSeek : KK_CQBBoolEditorAttribute {}
 class KK_CQBAttrAttackEngage : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackMedic : KK_CQBBoolEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrAttackDisableCollision : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrAttackDebug : SCR_BaseEditorAttribute
 {

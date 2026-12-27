@@ -176,6 +176,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected float m_fFightClearSince;
 	protected ref map<AIAgent, float> m_mPerceptionFactors =
 		new map<AIAgent, float>();
+	protected bool m_bPassageOn;
+	protected ref map<AIAgent, ref KK_PassageOrder> m_mPassageOrders;
 
 	protected ref TraceParam m_CoverTrace;
 
@@ -428,6 +430,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		m_fEmptySince = 0;
+		ResolveAttackPassage();
 
 		if (!m_bOriginSet)
 			CaptureOrigin();
@@ -1341,6 +1344,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (HoldHealOrCover(agent, mover, now))
 			return;
 
+		if (SteerByPassage(agent, speed, now))
+			return;
+
 		if (EngagePlantHolds(agent))
 		{
 			HoldEngageMove(agent, mover, now);
@@ -1498,6 +1504,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		EMovementType speed,
 		float now)
 	{
+		if (PassageSteering(agent))
+			return;
+
 		mover.m_iNudges++;
 		mover.m_fStillSince = now;
 
@@ -1596,6 +1605,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		if (HoldHealOrCover(agent, mover, now))
 			return;
+
+		if (SteerByPassage(agent, speed, now))
+		{
+			mover.m_sFeet = "passage";
+			return;
+		}
 
 		if (KK_AgentMove.CrossingObstacle(agent))
 		{
@@ -1723,6 +1738,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent.GetControlledEntity() || IsReleased(agent) || AtPointCover(agent))
 			return false;
 
+		if (PassageHandlesDoors())
+			return PassageDoorWait(agent);
+
 		IEntity door;
 		if (m_mDoors.Contains(agent))
 			door = m_mDoors.Get(agent);
@@ -1743,6 +1761,19 @@ class KK_AttackActivity : SCR_AIActivityBase
 		IEntity body = agent.GetControlledEntity();
 		if (!body)
 			return false;
+
+		if (PassageHandlesDoors())
+		{
+			if (!PassageDoorWait(agent))
+				return false;
+
+			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.SetCoverSnap(body, false);
+			KK_GarrisonHold.SetBoundSprint(body, false);
+			KK_GarrisonHold.LockSprintMove(body, false);
+			KK_GarrisonHold.SetCoverApproach(body, true);
+			return true;
+		}
 
 		IEntity door;
 		if (m_mDoors.Contains(agent))
@@ -2200,6 +2231,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (UpdateDoors(pair))
 		{
 			pair.m_fStillSince = now;
+			return;
+		}
+
+		if (PairPassageSteering(pair))
+		{
+			pair.m_fStillSince = now;
+			IssuePair(pair, speed, now);
 			return;
 		}
 
@@ -2870,6 +2908,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
+			if (SteerByPassage(agent, speed, now))
+				continue;
+
 			if (PairEngaging(pair))
 			{
 				if (!HoldContactCover(agent, now))
@@ -3240,6 +3281,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 			IEntity door;
 			if (m_mDoors.Contains(agent))
 				door = m_mDoors.Get(agent);
+
+			if (PassageHandlesDoors())
+			{
+				if (PassageDoorWait(agent))
+					waiting = true;
+				continue;
+			}
 
 			if (KK_DoorAssist.Handle(agent, pair.m_vGoal, door))
 			{
@@ -4633,6 +4681,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!body)
 				continue;
 
+			if (SteerByPassage(agent, EMovementType.RUN, now))
+			{
+				waiting = true;
+				continue;
+			}
+
 			RememberLeftCover(agent);
 			ReleaseCoverPost(agent);
 			m_mContactCover.Remove(agent);
@@ -4655,21 +4709,33 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (FlatDistance(body.GetOrigin(), slot) > STEP_REACH)
 			{
 				waiting = true;
-				IEntity door;
-				if (m_mDoors.Contains(agent))
-					door = m_mDoors.Get(agent);
-
-				if (KK_DoorAssist.Handle(agent, slot, door))
+				if (PassageHandlesDoors())
 				{
-					m_mDoors.Set(agent, door);
-					KK_AgentMove.SetWantedSpeed(agent, EMovementType.WALK);
-					if (wasSprinting && !KK_GarrisonHold.HealHolding(agent))
-						KK_GarrisonHold.RaiseAfterSprint(agent);
-					ApplyWeaponForSpeed(agent, EMovementType.WALK);
-					continue;
+					if (PassageDoorWait(agent))
+					{
+						if (wasSprinting && !KK_GarrisonHold.HealHolding(agent))
+							KK_GarrisonHold.RaiseAfterSprint(agent);
+						continue;
+					}
 				}
+				else
+				{
+					IEntity door;
+					if (m_mDoors.Contains(agent))
+						door = m_mDoors.Get(agent);
 
-				m_mDoors.Set(agent, door);
+					if (KK_DoorAssist.Handle(agent, slot, door))
+					{
+						m_mDoors.Set(agent, door);
+						KK_AgentMove.SetWantedSpeed(agent, EMovementType.WALK);
+						if (wasSprinting && !KK_GarrisonHold.HealHolding(agent))
+							KK_GarrisonHold.RaiseAfterSprint(agent);
+						ApplyWeaponForSpeed(agent, EMovementType.WALK);
+						continue;
+					}
+
+					m_mDoors.Set(agent, door);
+				}
 				// The rally was still a low-priority move. A leftover
 				// attack kept the body, so he stood or crept. Reassert
 				// the jog every pass, not only when the order is reissued.
@@ -5324,6 +5390,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return true;
 
 		if (HoldSelfHeal(agent, MoverFor(agent), now))
+			return true;
+
+		if (SteerByPassage(agent, EMovementType.RUN, now))
 			return true;
 
 		// A dry gun cannot take the shoot-first plant. Keep him pinned if
@@ -7670,6 +7739,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!body)
 			return true;
 
+		if (SteerByPassage(agent, EMovementType.RUN, now))
+			return true;
+
 		bool healingHere = KK_GarrisonHold.HealStarted(body);
 
 		if (!m_mHealCover.Contains(agent))
@@ -8305,6 +8377,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (HoldHealOrCover(agent, MoverFor(agent), now))
 				continue;
 
+			if (SteerByPassage(agent, EMovementType.WALK, now))
+				continue;
+
 			KK_AgentMove.Issue(
 				this,
 				m_Group,
@@ -8325,6 +8400,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		foreach (AIAgent agent : pair.m_aAgents)
 		{
 			if (!agent || IsReleased(agent) || AtPointCover(agent) || ServingTreatment(agent))
+				continue;
+
+			if (PassageSteering(agent))
 				continue;
 
 			if (KK_GarrisonHold.HealHolding(agent))
@@ -8421,6 +8499,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!agent)
 			return;
 
+		if (SteerByPassage(agent, EMovementType.RUN, now))
+			return;
+
 		if (
 			m_mReturnAt.Contains(agent) &&
 			now - m_mReturnAt.Get(agent) < KK_AgentMove.REISSUE_INTERVAL_MS
@@ -8481,6 +8562,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 					continue;
 
 				if (HoldHealOrCover(agent, MoverFor(agent), now))
+					continue;
+
+				if (SteerByPassage(agent, EMovementType.RUN, now))
 					continue;
 
 				ReleaseCoverHold(agent);
@@ -8865,6 +8949,189 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return true;
 	}
 
+	protected bool AttackDisableCollisionOn()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return false;
+
+		return mode.KK_GetAttackDisableCollision();
+	}
+
+	protected bool PassageHandlesDoors()
+	{
+		return false;
+	}
+
+	protected bool HavePassageOrder(AIAgent agent, out KK_PassageOrder order)
+	{
+		order = null;
+		if (!m_bPassageOn || !m_mPassageOrders || !agent)
+			return false;
+
+		return m_mPassageOrders.Find(agent, order) && order;
+	}
+
+	protected bool PassageSteering(AIAgent agent)
+	{
+		KK_PassageOrder order;
+		if (!HavePassageOrder(agent, order))
+			return false;
+
+		return order.m_bOverride || order.m_bHoldTimers;
+	}
+
+	protected bool PairPassageSteering(notnull KK_AttackPair pair)
+	{
+		foreach (AIAgent agent : pair.m_aAgents)
+		{
+			if (PassageSteering(agent))
+				return true;
+		}
+
+		return false;
+	}
+
+	protected void ResolveAttackPassage()
+	{
+		if (!AttackDisableCollisionOn())
+		{
+			if (m_bPassageOn)
+				ReleaseAttackPassage();
+
+			m_bPassageOn = false;
+			m_mPassageOrders = null;
+			return;
+		}
+
+		m_bPassageOn = true;
+		if (!m_mPassageOrders)
+			m_mPassageOrders = new map<AIAgent, ref KK_PassageOrder>();
+
+		array<ref KK_PassageSoldier> soldiers = {};
+		CollectAttackPassageSoldiers(soldiers);
+		KK_Passage.ResolveCollision(soldiers, m_mPassageOrders);
+	}
+
+	protected void CollectAttackPassageSoldiers(
+		notnull array<ref KK_PassageSoldier> soldiers)
+	{
+		foreach (KK_AttackPair pair : m_aPairs)
+		{
+			if (!pair)
+				continue;
+
+			foreach (AIAgent agent : pair.m_aAgents)
+			{
+				if (!CanFight(agent))
+					continue;
+
+				IEntity body = agent.GetControlledEntity();
+				vector goal = body.GetOrigin();
+				WantedGoal(agent, pair, goal);
+
+				bool settled =
+					IsReleased(agent) ||
+					AtPointCover(agent) ||
+					ServingTreatment(agent) ||
+					KK_GarrisonHold.HealHolding(agent) ||
+					m_mSettledAt.Contains(agent);
+
+				KK_AttackMover mover = MoverFor(agent);
+				if (mover.m_bArrived || mover.m_bPaused)
+					settled = true;
+
+				if (pair.m_bHolding || pair.m_bPaused || pair.m_bArrived)
+					settled = true;
+
+				soldiers.Insert(new KK_PassageSoldier(agent, goal, settled));
+			}
+		}
+	}
+
+	// Attack keeps its own feet. Disable collision only drops character collision.
+	protected bool SteerByPassage(
+		AIAgent agent,
+		EMovementType speed,
+		float now)
+	{
+		return false;
+	}
+
+	protected bool PassageDoorWait(notnull AIAgent agent)
+	{
+		float now = 0;
+		if (GetGame() && GetGame().GetWorld())
+			now = GetGame().GetWorld().GetWorldTime();
+
+		if (!SteerByPassage(agent, EMovementType.WALK, now))
+			return false;
+
+		KK_AgentMove.SetWantedSpeed(agent, EMovementType.WALK);
+		ApplyWeaponForSpeed(agent, EMovementType.WALK);
+		return true;
+	}
+
+	protected void IssuePassageMove(
+		notnull AIAgent agent,
+		notnull KK_PassageOrder order,
+		EMovementType speed,
+		float now)
+	{
+		if (!agent.GetControlledEntity())
+			return;
+
+		if (order.m_bOverride && order.m_bWalk)
+			speed = EMovementType.WALK;
+		else if (order.m_bOverride && speed == EMovementType.IDLE)
+			speed = EMovementType.RUN;
+
+		float priority = KK_AgentMove.EnterBuildingPriorityLevel();
+		if (IsTakeCover() && speed == EMovementType.SPRINT)
+			priority = KK_AgentMove.SprintPriorityLevel();
+		else if (IsTakeCover())
+			priority = KK_AgentMove.AbsolutePriorityLevel();
+
+		if (speed != EMovementType.SPRINT)
+		{
+			KK_GarrisonHold.SetBoundSprint(agent, false);
+			KK_GarrisonHold.SetCoverScramble(agent.GetControlledEntity(), false);
+		}
+
+		if (
+			!KK_AgentMove.Issue(
+				this,
+				m_Group,
+				agent,
+				order.m_vMoveTo,
+				m_mSoloHandlers,
+				priority,
+				speed
+			)
+		)
+		{
+			return;
+		}
+
+		KK_AttackMover mover = MoverFor(agent);
+		mover.m_fLastOrderAt = now;
+		SetCrouch(agent, false);
+		ApplyWeaponForSpeed(agent, speed);
+	}
+
+	protected void ReleaseAttackPassage()
+	{
+		for (int i = 0; i < m_mPairOf.Count(); i++)
+		{
+			AIAgent agent = m_mPairOf.GetKey(i);
+			if (agent)
+				KK_Passage.ReleasePass(agent);
+		}
+
+		m_bPassageOn = false;
+		m_mPassageOrders = null;
+	}
+
 	protected void RefreshPairs()
 	{
 		array<AIAgent> agents = {};
@@ -8906,6 +9173,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 				if (body)
 					KK_GarrisonHold.SetPinned(body, false);
 
+				KK_Passage.ReleasePass(agent);
 				KK_PerceptionBoost.RestoreRecognition(agent, m_mPerceptionFactors);
 				KK_GarrisonHold.SetAttackSearch(agent, false);
 				KK_GarrisonHold.SetBoundSprint(agent, false);
@@ -9342,6 +9610,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (!agent)
 				continue;
 
+			KK_Passage.ReleasePass(agent);
 			KK_PerceptionBoost.RestoreRecognition(agent, m_mPerceptionFactors);
 			KK_GarrisonHold.SetAttackSearch(agent, false);
 			KK_GarrisonHold.SetBoundSprint(agent, false);
@@ -9360,6 +9629,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		}
 
 		SendCancelMessagesToAllAgents();
+		ReleaseAttackPassage();
 		m_mCoverDetourAt.Clear();
 		m_mCoverDetourCool.Clear();
 		m_mCoverStillAt.Clear();
@@ -10188,6 +10458,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!medicBody || !patientBody)
 			return;
 
+		if (SteerByPassage(m_Medic, EMovementType.RUN, now))
+			return;
+
 		m_bMedicHeld = false;
 		KK_GarrisonHold.SetMedicHold(medicBody, false);
 		KK_GarrisonHold.SetMedicDetail(m_Medic, false);
@@ -10346,6 +10619,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 					continue;
 
 				if (HoldHealOrCover(agent, MoverFor(agent), now))
+					continue;
+
+				if (SteerByPassage(agent, EMovementType.RUN, now))
 					continue;
 
 				if (EngagePlantHolds(agent))

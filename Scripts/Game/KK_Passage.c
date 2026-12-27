@@ -259,6 +259,25 @@ class KK_Passage
 		ForgetAbsentAgents(present);
 	}
 
+	// Collision only. The caller decides when this runs. Doors and move
+	// reissues stay with the caller.
+	static void ResolveCollision(
+		notnull array<ref KK_PassageSoldier> soldiers,
+		notnull map<AIAgent, ref KK_PassageOrder> orders)
+	{
+		orders.Clear();
+
+		set<AIAgent> present = new set<AIAgent>();
+		foreach (KK_PassageSoldier soldier : soldiers)
+		{
+			if (soldier && soldier.m_Agent)
+				present.Insert(soldier.m_Agent);
+		}
+
+		ApplyPassThrough(soldiers, orders);
+		ForgetAbsentAgents(present);
+	}
+
 	protected static void DiscoverDoors(
 		notnull array<ref KK_PassageSoldier> soldiers)
 	{

@@ -156,6 +156,9 @@ modded class SCR_BaseGameMode
 	[Attribute("1", UIWidgets.CheckBox, "Attack medic. A nearby man leaves the push to treat a teammate who is down or cannot treat himself.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackMedic;
 
+	[Attribute("0", UIWidgets.CheckBox, "Disable collision. On an attack, a soldier keeps collision until someone is blocking him, then ignores character collision until he has walked clear.", category: "Koopky CQB/Attack")]
+	protected bool m_bKK_AttackDisableCollision;
+
 	[Attribute("0", UIWidgets.ComboBox, "Attack debug. Off draws nothing. Basic shows pace, pair, and why the soldier is moving or holding. Verbose adds step distance, speed, stand time, and post-fight locks.", "", ParamEnumArray.FromEnum(KK_EAttackDebug), category: "Koopky CQB/Debug")]
 	protected KK_EAttackDebug m_eKK_AttackDebug;
 
@@ -318,7 +321,7 @@ modded class SCR_BaseGameMode
 	[Attribute("1", UIWidgets.CheckBox, "Open doors ahead", category: "Koopky CQB/Movement")]
 	protected bool m_bKK_OpenDoors;
 
-	[Attribute("0", UIWidgets.ComboBox, "AI navigation improvements", "Off keeps normal collision. Make Way asks the person in front to step aside. Pass-through ignores character collision until he has walked clear.", ParamEnumArray.FromEnum(KK_ENavMode), category: "Koopky CQB/Movement")]
+	[Attribute("0", UIWidgets.ComboBox, "AI navigation improvements (clear and garrison)", "Off keeps normal collision. Make Way asks the person in front to step aside. Pass-through ignores character collision until he has walked clear. Clear and garrison only.", ParamEnumArray.FromEnum(KK_ENavMode), category: "Koopky CQB/Movement")]
 	protected KK_ENavMode m_eKK_NavMode;
 
 	[Attribute("0", UIWidgets.CheckBox, "Pass through characters", category: "Koopky CQB/Movement")]
@@ -495,6 +498,7 @@ modded class SCR_BaseGameMode
 			KK_ReadFloat(context, "CoverHandoff", m_fKK_CoverHandoff);
 			KK_ReadBool(context, "AttackEngage", m_bKK_AttackEngage);
 			KK_ReadBool(context, "AttackMedic", m_bKK_AttackMedic);
+			KK_ReadBool(context, "AttackDisableCollision", m_bKK_AttackDisableCollision);
 			KK_ReadAttackDebug(context);
 			KK_ReadFloat(context, "AttackEngageInitial", m_fKK_AttackEngageInitial);
 			KK_ReadFloat(context, "AttackEngageInterval", m_fKK_AttackEngageInterval);
@@ -734,6 +738,7 @@ modded class SCR_BaseGameMode
 		context.WriteValue("CoverHandoff", m_fKK_CoverHandoff);
 		context.WriteValue("AttackEngage", m_bKK_AttackEngage);
 		context.WriteValue("AttackMedic", m_bKK_AttackMedic);
+		context.WriteValue("AttackDisableCollision", m_bKK_AttackDisableCollision);
 		context.WriteValue("AttackDebug", KK_GetAttackDebug());
 		context.WriteValue("AttackEngageInitial", m_fKK_AttackEngageInitial);
 		context.WriteValue("AttackEngageInterval", m_fKK_AttackEngageInterval);
@@ -949,6 +954,11 @@ modded class SCR_BaseGameMode
 	bool KK_GetAttackMedic()
 	{
 		return m_bKK_AttackMedic;
+	}
+
+	bool KK_GetAttackDisableCollision()
+	{
+		return m_bKK_AttackDisableCollision;
 	}
 
 	int KK_GetAttackDebug()
@@ -1414,6 +1424,7 @@ modded class SCR_BaseGameMode
 	void KK_SetCoverHandoff(float value) { m_fKK_CoverHandoff = value; }
 	void KK_SetAttackEngage(bool value) { m_bKK_AttackEngage = value; }
 	void KK_SetAttackMedic(bool value) { m_bKK_AttackMedic = value; }
+	void KK_SetAttackDisableCollision(bool value) { m_bKK_AttackDisableCollision = value; }
 	void KK_SetAttackDebug(int value) { m_eKK_AttackDebug = KK_ClampAttackDebug(value); }
 
 	protected void KK_ReadAttackDebug(notnull SCR_JsonLoadContext context)
@@ -1786,7 +1797,10 @@ class KK_SquadCollision
 		if (!mode)
 			return false;
 
-		return mode.KK_GetNavMode() == KK_ENavMode.PASS_THROUGH;
+		if (mode.KK_GetNavMode() == KK_ENavMode.PASS_THROUGH)
+			return true;
+
+		return mode.KK_GetAttackDisableCollision();
 	}
 
 	static void Restore(AIAgent agent)
