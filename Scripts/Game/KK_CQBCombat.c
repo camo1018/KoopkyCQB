@@ -4610,6 +4610,9 @@ class KK_GarrisonHold
 	// The item whose gesture is playing. Absent means he is not in one.
 	protected static ref map<IEntity, IEntity> s_HealGestureItem = new map<IEntity, IEntity>();
 
+	// The man this gesture is treating. Absent means he is treating himself.
+	protected static ref map<IEntity, IEntity> s_HealGesturePatient = new map<IEntity, IEntity>();
+
 	protected static ref map<IEntity, float> s_HealGestureAt = new map<IEntity, float>();
 
 	protected static ref set<IEntity> s_HealGestureSeen = new set<IEntity>();
@@ -4621,6 +4624,9 @@ class KK_GarrisonHold
 	protected static const float HEAL_DRAW_MS = 2500;
 	protected static const float HEAL_START_WAIT_MS = 800;
 	protected static const float HEAL_RECOVER_MS = 800;
+	// After a hit he stays on the fight. Another hit starts this wait over.
+	// Bleeding ticks do not, so a wound can still be treated once the wait ends.
+	protected static ref map<IEntity, float> s_HealHitAt = new map<IEntity, float>();
 
 	// Speed lock held while an attack medic is standing over a patient.
 	protected static ref set<IEntity> s_MedicFootLock = new set<IEntity>();
@@ -4633,6 +4639,7 @@ class KK_GarrisonHold
 
 	protected static ref array<IEntity> s_HealItems = new array<IEntity>();
 	protected static ref set<IEntity> s_AttackHealOpen = new set<IEntity>();
+	protected static ref set<IEntity> s_AttackCombat = new set<IEntity>();
 
 	// Once a self-heal has started, contact, cover, and the next order
 	// wait until the treatment is finished.
@@ -4733,10 +4740,181 @@ class KK_GarrisonHold
 	}
 
 	// Hurt, and carrying something that can treat that wound right now.
+	// In combat a light wound waits until the blood or the injury is urgent.
 	static bool CanSelfHeal(IEntity soldier)
 	{
 		IEntity body = CharacterBody(soldier);
-		return NeedsMedical(body) && FindMedicalItem(body) != null;
+		return HealWarranted(body) && FindMedicalItem(body) != null;
+	}
+
+	// Out of combat, any bleed or missing health is enough. In combat he
+	// keeps fighting until blood has fallen to the combat line, a limb is
+	// wounded, or he can no longer sprint. A heal already started finishes.
+	static bool HealWarranted(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!NeedsMedical(body))
+			return false;
+
+		// The item already in use finishes. The next item checks again,
+		// so a bandage in combat does not pull morphine on after it.
+		if (s_HealGestureItem.Contains(body))
+			return true;
+
+		if (HealItemDrawn(body))
+			return true;
+
+		if (!InCombatForHeal(body))
+			return true;
+
+		return CombatHealUrgent(body);
+	}
+
+	// Attack writes the squad fight here so a man with no personal contact
+	// still waits on a light wound while the push is in contact.
+	static void SetAttackCombat(IEntity soldier, bool fighting)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		if (fighting)
+		{
+			s_AttackCombat.Insert(body);
+			return;
+		}
+
+		s_AttackCombat.RemoveItem(body);
+	}
+
+	protected static bool InCombatForHeal(IEntity body)
+	{
+		if (!body)
+			return false;
+
+		if (s_AttackCombat.Contains(body))
+			return true;
+
+		if (HasVisibleEnemy(body))
+			return true;
+
+		if (AttackContactOpen(body))
+			return true;
+
+		if (s_PerceivedFire.Contains(body))
+			return true;
+
+		return IsEngageStopped(body);
+	}
+
+	// Blood at the combat line, a wounded limb, a limp, or health already
+	// at the moderate line. Morphine on a light graze waits.
+	protected static bool CombatHealUrgent(IEntity body)
+	{
+		SCR_CharacterDamageManagerComponent damage =
+			SCR_CharacterDamageManagerComponent.Cast(
+				body.FindComponent(SCR_CharacterDamageManagerComponent)
+			);
+		if (!damage)
+			return true;
+
+		SCR_CharacterBloodHitZone blood = damage.GetBloodHitZone();
+		if (blood && blood.GetHealthScaled() <= CombatBloodLine(blood))
+			return true;
+
+		if (damage.GetMovementDamage() > 0.01)
+			return true;
+
+		HitZone health = damage.GetDefaultHitZone();
+		if (
+			health &&
+			health.GetHealthScaled() <= health.GetDamageStateThreshold(ECharacterHealthState.MODERATE)
+		)
+			return true;
+
+		array<HitZone> hitZones = {};
+		damage.GetAllHitZones(hitZones);
+		foreach (HitZone hitZone : hitZones)
+		{
+			SCR_CharacterHitZone limb = SCR_CharacterHitZone.Cast(hitZone);
+			if (!limb)
+				continue;
+
+			if (limb.GetHealthScaled() <= limb.GetDamageStateThreshold(ECharacterDamageState.WOUNDED))
+				return true;
+		}
+
+		return false;
+	}
+
+	// 0 uses the game's own blood-loss line, the same one the inventory
+	// uses before bleeding is drawn. A percent is blood remaining.
+	protected static float CombatBloodLine(notnull SCR_CharacterBloodHitZone blood)
+	{
+		float percent = 0;
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (mode)
+			percent = mode.KK_GetCombatHealBlood();
+
+		if (percent <= 0)
+			return blood.GetDamageStateThreshold(ECharacterBloodState.STRONG);
+
+		if (percent > 100)
+			percent = 100;
+
+		return percent * 0.01;
+	}
+
+	// A landed hit, not a bleed tick. The wait starts over on the next hit.
+	static void NoteHealHit(IEntity hitOwner, BaseDamageContext damageContext)
+	{
+		if (!damageContext || damageContext.damageValue <= 0)
+			return;
+
+		if (
+			damageContext.damageType == EDamageType.HEALING ||
+			damageContext.damageType == EDamageType.REGENERATION ||
+			damageContext.damageType == EDamageType.BLEEDING
+		)
+			return;
+
+		IEntity victim = hitOwner;
+		if (!ChimeraCharacter.Cast(victim))
+			victim = damageContext.hitEntity;
+
+		victim = CharacterBody(victim);
+		if (!victim)
+			return;
+
+		s_HealHitAt.Set(victim, WorldTime());
+	}
+
+	// True when he has not been hit, or the fight-first wait has run out.
+	// A man who was already hurt, with no hit recorded, can heal at once.
+	static bool HealAfterHitReady(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return false;
+
+		if (!s_HealHitAt.Contains(body))
+			return true;
+
+		float waitMs = HealAfterHitMs();
+		if (waitMs <= 0)
+			return true;
+
+		return WorldTime() - s_HealHitAt.Get(body) >= waitMs;
+	}
+
+	// Scenario seconds, stored here as milliseconds. 0 skips the wait.
+	protected static float HealAfterHitMs()
+	{
+		SCR_BaseGameMode mode = SCR_BaseGameMode.Get();
+		if (!mode)
+			return 8000;
+
+		return mode.KK_GetHealAfterHit() * 1000;
 	}
 
 	// The cluster he was clearing is done, and he still needs a bandage.
@@ -4751,7 +4929,7 @@ class KK_GarrisonHold
 		if (HealStillOpen(body))
 			return;
 
-		if (!NeedsMedical(body) || !FindMedicalItem(body))
+		if (!HealWarranted(body) || !FindMedicalItem(body))
 		{
 			s_ClearHealSince.Remove(body);
 			ReleaseHealHold(body);
@@ -4784,7 +4962,7 @@ class KK_GarrisonHold
 		if (HealStillOpen(body))
 			return true;
 
-		if (NeedsMedical(body) && FindMedicalItem(body))
+		if (HealWarranted(body) && FindMedicalItem(body))
 			return true;
 
 		s_ClearHealSince.Remove(body);
@@ -4803,6 +4981,16 @@ class KK_GarrisonHold
 		if (IsAttackSearch(body))
 			return true;
 
+		// Custom heal is shut during the fight-first wait. Vanilla heal
+		// has to stay shut with it, or he bandages on the next tick.
+		if (OnCqbOrder(body) && !HealAfterHitReady(body) && !HealStarted(body))
+			return true;
+
+		// A light wound in combat waits. Vanilla heal has to wait with it,
+		// including after a bandage when the next item can still wait.
+		if (OnCqbOrder(body) && NeedsMedical(body) && !HealWarranted(body))
+			return true;
+
 		return CustomHealAllowed(body);
 	}
 
@@ -4819,7 +5007,18 @@ class KK_GarrisonHold
 		if (!body)
 			return;
 
-		if (open || HealStillOpen(body) || HealStarted(body))
+		// A medic on a patient keeps his own bandage shut. A self-heal
+		// gesture already playing still finishes.
+		if (MedicDuty(body) && !TreatingOther(body) && !HealGesturePlaying(body))
+			open = false;
+
+		bool keepOpen = open || TreatingOther(body);
+		if (!MedicDuty(body) && (HealStillOpen(body) || HealStarted(body)))
+			keepOpen = true;
+		if (MedicDuty(body) && HealGesturePlaying(body))
+			keepOpen = true;
+
+		if (keepOpen)
 			s_AttackHealOpen.Insert(body);
 		else
 			s_AttackHealOpen.RemoveItem(body);
@@ -4877,6 +5076,9 @@ class KK_GarrisonHold
 		if (!HealStarted(body))
 			return false;
 
+		if (!HealWarranted(body))
+			return false;
+
 		return NeedsMedical(body) && (FindMedicalItem(body) != null || HealItemDrawn(body));
 	}
 
@@ -4896,6 +5098,11 @@ class KK_GarrisonHold
 		if (s_HealGestureItem.Contains(body))
 			return true;
 
+		// The attack medic treats the patient first. Drawing a bandage
+		// for that man must not open a self-heal.
+		if (MedicDuty(body) && !TreatingOther(body))
+			return false;
+
 		// The bandage is already in his hand. A cover check or a brief
 		// miss on the inventory list must not put it away.
 		if (HealItemDrawn(body) && NeedsMedical(body))
@@ -4913,8 +5120,17 @@ class KK_GarrisonHold
 			return false;
 		}
 
+		if (!HealWarranted(body))
+		{
+			ReleaseHealCommit(body);
+			return false;
+		}
+
 		if (s_HealCommitted.Contains(body))
 			return true;
+
+		if (!HealAfterHitReady(body))
+			return false;
 
 		if (IsAttackSearch(body))
 		{
@@ -4998,6 +5214,7 @@ class KK_GarrisonHold
 		s_NextHealAt.Remove(body);
 		s_AttackHealOpen.RemoveItem(body);
 		s_ClearHealSince.Remove(body);
+		s_HealHitAt.Remove(body);
 	}
 
 	// Drop a heal that never started. A gesture or a committed treatment stays.
@@ -5061,6 +5278,21 @@ class KK_GarrisonHold
 			return;
 		}
 
+		// The attack medic treats the patient first. His own wound waits,
+		// even if a bandage is already in his hand for the other man.
+		if (MedicDuty(body) && !TreatingOther(body))
+		{
+			// The partner gesture commits the heal. That commit has to
+			// drop when the gesture ends, or the pair stays locked.
+			CharacterControllerComponent medicController = Controller(body);
+			if (
+				!s_HealGestureItem.Contains(body) &&
+				!(medicController && (medicController.IsUsingItem() || medicController.IsChangingItem()))
+			)
+				ReleaseHealCommit(body);
+			return;
+		}
+
 		// A retry timer must not keep the speed lock on a soldier who is
 		// not on a clear, garrison, or attack.
 		if (!CustomHealAllowed(body))
@@ -5114,9 +5346,33 @@ class KK_GarrisonHold
 	protected static void ClearHealGesture(IEntity body)
 	{
 		s_HealGestureItem.Remove(body);
+		s_HealGesturePatient.Remove(body);
 		s_HealGestureAt.Remove(body);
 		s_HealGestureSeen.RemoveItem(body);
 		s_HealRecoverAt.Remove(body);
+	}
+
+	protected static IEntity HealGestureWound(IEntity body)
+	{
+		if (body && s_HealGesturePatient.Contains(body))
+		{
+			IEntity patient = s_HealGesturePatient.Get(body);
+			if (patient)
+				return patient;
+		}
+
+		return body;
+	}
+
+	protected static bool HealGestureWoundOpen(IEntity wound)
+	{
+		if (!wound)
+			return false;
+
+		if (IsDown(wound))
+			return true;
+
+		return NeedsMedical(wound);
 	}
 
 	// The gesture owns him until the item use ends and the recover
@@ -5158,20 +5414,38 @@ class KK_GarrisonHold
 		if (s_HealGestureItem.Contains(body))
 			item = s_HealGestureItem.Get(body);
 
+		IEntity wound = HealGestureWound(body);
+		bool treatingOther = wound && wound != body;
+
 		// The use was cut off, or it never took. The bandage is still in
 		// his hand and the wound is still there, so the same heal starts
 		// again. The hold stays on.
-		if (NeedsMedical(body) && item && MedicalItemInHand(body, item))
+		if (HealGestureWoundOpen(wound) && item && MedicalItemInHand(body, item))
 		{
 			bool bleeding = false;
 			SCR_CharacterDamageManagerComponent damage =
 				SCR_CharacterDamageManagerComponent.Cast(
-					body.FindComponent(SCR_CharacterDamageManagerComponent)
+					wound.FindComponent(SCR_CharacterDamageManagerComponent)
 				);
 			if (damage)
 				bleeding = damage.IsBleeding();
 
-			if (!MedicalItemReady(body, item, bleeding) && !MedicalItemHeld(body, item, bleeding))
+			bool itemFits = treatingOther;
+			if (!treatingOther)
+				itemFits = MedicalItemReady(body, item, bleeding) || MedicalItemHeld(body, item, bleeding);
+			else
+			{
+				SCR_ConsumableItemComponent consumable =
+					SCR_ConsumableItemComponent.Cast(item.FindComponent(SCR_ConsumableItemComponent));
+				SCR_ConsumableEffectHealthItems effect;
+				if (consumable)
+					effect = SCR_ConsumableEffectHealthItems.Cast(consumable.GetConsumableEffect());
+
+				SCR_EConsumableFailReason reason;
+				itemFits = effect && effect.CanApplyEffect(wound, body, reason);
+			}
+
+			if (!itemFits)
 			{
 				ClearHealGesture(body);
 				return;
@@ -5180,7 +5454,13 @@ class KK_GarrisonHold
 			if (!seen && now - started < HEAL_DRAW_MS)
 				return;
 
-			if (HealBodyReady(body) && StartMedicalGesture(body, item))
+			bool restarted = false;
+			if (treatingOther)
+				restarted = ActivateTreat(wound, body, item);
+			else
+				restarted = HealBodyReady(body) && StartMedicalGesture(body, item);
+
+			if (restarted)
 			{
 				s_HealGestureAt.Set(body, now);
 				s_HealGestureSeen.RemoveItem(body);
@@ -5387,6 +5667,9 @@ class KK_GarrisonHold
 		if (!MedicalItemInHand(body, item))
 			return false;
 
+		// A previous partner treatment leaves the item pointed at that man.
+		// Self-heal has to put the target back on the user.
+		consumable.SetTargetCharacter(body);
 		return effect.ActivateEffect(body, body, item, null);
 	}
 
@@ -5454,6 +5737,9 @@ class KK_GarrisonHold
 
 	protected static ref set<IEntity> s_MedicDetail = new set<IEntity>();
 
+	// Assigned to treat someone else. His own bandage waits until that is done.
+	protected static ref set<IEntity> s_MedicDuty = new set<IEntity>();
+
 	// Off the push, treating or being treated. Engage does not take his rifle.
 	static void SetMedicDetail(IEntity soldier, bool on)
 	{
@@ -5473,10 +5759,38 @@ class KK_GarrisonHold
 		return body && s_MedicDetail.Contains(body);
 	}
 
+	static void SetMedicDuty(IEntity soldier, bool on)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body)
+			return;
+
+		if (on)
+			s_MedicDuty.Insert(body);
+		else
+			s_MedicDuty.RemoveItem(body);
+	}
+
+	static bool MedicDuty(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		return body && s_MedicDuty.Contains(body);
+	}
+
+	static bool TreatingOther(IEntity soldier)
+	{
+		IEntity body = CharacterBody(soldier);
+		if (!body || !s_HealGesturePatient.Contains(body))
+			return false;
+
+		IEntity patient = s_HealGesturePatient.Get(body);
+		return patient && patient != body;
+	}
+
 	// True when this man is carrying something that can be used on that patient.
 	static bool CanTreatPatient(IEntity medic, IEntity patient)
 	{
-		return FindTreatItem(medic, patient) != null;
+		return FindTreatItem(CharacterBody(medic), CharacterBody(patient)) != null;
 	}
 
 	// Plays the medic's item on the patient. False when nothing he carries applies.
@@ -5493,6 +5807,8 @@ class KK_GarrisonHold
 
 		if (controller.IsUsingItem() || controller.IsChangingItem())
 			return true;
+
+		FaceTreatPatient(medicBody, patientBody);
 
 		if (
 			controller.IsWeaponADS() ||
@@ -5519,6 +5835,7 @@ class KK_GarrisonHold
 
 		// Any treatment item, not only a bandage. A contact must not cut the gesture off.
 		s_HealGestureItem.Set(medicBody, item);
+		s_HealGesturePatient.Set(medicBody, patientBody);
 		s_HealGestureAt.Set(medicBody, WorldTime());
 		s_HealGestureSeen.RemoveItem(medicBody);
 		s_HealRecoverAt.Remove(medicBody);
@@ -5527,11 +5844,16 @@ class KK_GarrisonHold
 
 	protected static IEntity FindTreatItem(IEntity medic, IEntity patient)
 	{
+		medic = CharacterBody(medic);
+		patient = CharacterBody(patient);
+		if (!medic || !patient)
+			return null;
+
 		SCR_InventoryStorageManagerComponent inventory =
 			SCR_InventoryStorageManagerComponent.Cast(
 				medic.FindComponent(SCR_InventoryStorageManagerComponent)
 			);
-		if (!inventory || !patient)
+		if (!inventory)
 			return null;
 
 		bool bleeding = false;
@@ -5575,7 +5897,9 @@ class KK_GarrisonHold
 			if (!effect.CanApplyEffect(patient, medic, reason))
 				continue;
 
-			if (!effect.GetAnimationParameters(item, medic))
+			// The animation is chosen from the patient's wound, not the
+			// helper's. Asking on the helper rejects every healthy man.
+			if (!effect.GetAnimationParameters(item, patient))
 				continue;
 
 			best = item;
@@ -5583,6 +5907,24 @@ class KK_GarrisonHold
 		}
 
 		return best;
+	}
+
+	// Heal-other reaches toward the patient. A medic still facing his last
+	// step plays that reach into empty air.
+	protected static void FaceTreatPatient(IEntity medic, IEntity patient)
+	{
+		if (!medic || !patient)
+			return;
+
+		vector flat = patient.GetOrigin() - medic.GetOrigin();
+		flat[1] = 0;
+		if (flat.Length() < 0.05)
+			return;
+
+		flat.Normalize();
+		CharacterControllerComponent controller = Controller(medic);
+		if (controller)
+			controller.SetHeadingAngle(flat.ToYaw() * Math.DEG2RAD, true);
 	}
 
 	protected static bool ActivateTreat(IEntity patient, IEntity medic, IEntity item)
@@ -5602,7 +5944,29 @@ class KK_GarrisonHold
 		if (!effect)
 			return false;
 
-		return effect.ActivateEffect(patient, medic, item, null);
+		// GetAnimationParameters always picks the self-heal command.
+		// Heal-other has to set the patient on the item and swap in
+		// the partner animation, the same way the heal action does.
+		consumable.SetTargetCharacter(patient);
+
+		ItemUseParameters params = effect.GetAnimationParameters(item, patient);
+		if (!params)
+			return false;
+
+		ChimeraCharacter patientChar = ChimeraCharacter.Cast(patient);
+		CharacterControllerComponent patientController;
+		if (patientChar)
+			patientController = patientChar.GetCharacterController();
+
+		if (patientController && patientController.IsUnconscious())
+			params.SetCommandID(effect.GetReviveAnimCmnd(medic));
+		else
+			params.SetCommandID(effect.GetApplyToOtherAnimCmnd(medic));
+
+		params.SetMaxAnimLength(effect.GetApplyToOtherDuraction());
+		params.SetKeepInHandAfterSuccess(true);
+		params.SetAllowMovementDuringAction(false);
+		return effect.ActivateEffect(patient, medic, item, params);
 	}
 
 	static bool HealGesturePlaying(IEntity soldier)
@@ -5675,6 +6039,11 @@ class KK_GarrisonHold
 			return false;
 
 		if (HealHolding(body))
+			return true;
+
+		// The medic keeps the rifle down while the bandage is in his hands.
+		// The patient keeps his own rifle and can still shoot.
+		if (s_MedicDetail.Contains(body))
 			return true;
 
 		// A vanilla heal on someone outside these orders is his own.
@@ -6237,6 +6606,7 @@ class KK_GarrisonHold
 		}
 
 		s_AttackSearch.RemoveItem(body);
+		s_AttackCombat.RemoveItem(body);
 		if (!HealStillOpen(body) && !HealStarted(body))
 			s_AttackHealOpen.RemoveItem(body);
 		ReleaseIdleHeal(body);
@@ -6279,7 +6649,7 @@ class KK_GarrisonHold
 
 		// A bandage owns the hands. Engage would raise the rifle and
 		// plant him, and the item never comes out.
-		if (YieldsWeaponForHeal(body) || HealHolding(body))
+		if (YieldsWeaponForHeal(body) || HealHolding(body) || s_MedicDetail.Contains(body))
 		{
 			SetFireWanted(body, false);
 			SetEngageStop(body, false);
@@ -17632,6 +18002,7 @@ modded class SCR_CharacterHitZone
 	{
 		super.OnDamage(damageContext);
 		KK_GarrisonHold.NoteTargetDamaged(GetOwner(), damageContext);
+		KK_GarrisonHold.NoteHealHit(GetOwner(), damageContext);
 	}
 }
 

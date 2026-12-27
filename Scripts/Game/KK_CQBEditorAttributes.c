@@ -75,6 +75,8 @@ class KK_CQBFloatEditorAttribute : SCR_BaseValueListEditorAttribute
 			case 46: return mode.KK_GetShotMenPerTick();
 			case 31: return mode.KK_GetReloadRemainder() * 100;
 			case 32: return mode.KK_GetOutOfSight();
+			case 77: return mode.KK_GetHealAfterHit();
+			case 78: return mode.KK_GetCombatHealBlood();
 			case 33: return mode.KK_GetRearmReturn();
 			case 27: return mode.KK_GetSampleAttempts();
 			case 34: return mode.KK_GetAttackLaneOffset();
@@ -147,6 +149,8 @@ class KK_CQBFloatEditorAttribute : SCR_BaseValueListEditorAttribute
 			case 46: mode.KK_SetShotMenPerTick(value); break;
 			case 31: mode.KK_SetReloadRemainder(value); break;
 			case 32: mode.KK_SetOutOfSight(value); break;
+			case 77: mode.KK_SetHealAfterHit(value); break;
+			case 78: mode.KK_SetCombatHealBlood(value); break;
 			case 33: mode.KK_SetRearmReturn(value); break;
 			case 27: mode.KK_SetSampleAttempts((int)Math.Round(value)); break;
 			case 34: mode.KK_SetAttackLaneOffset(value); break;
@@ -474,6 +478,10 @@ class KK_CQBAttrShotMenPerTick : KK_CQBFloatEditorAttribute {}
 class KK_CQBAttrReloadRemainder : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrOutOfSight : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrHealAfterHit : KK_CQBFloatEditorAttribute {}
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class KK_CQBAttrCombatHealBlood : KK_CQBFloatEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class KK_CQBAttrReloadCover : KK_CQBBoolEditorAttribute {}
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]

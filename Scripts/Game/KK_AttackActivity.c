@@ -214,6 +214,9 @@ class KK_AttackActivity : SCR_AIActivityBase
 	protected AIAgent m_MedicPatient;
 	protected float m_fMedicOrderAt;
 	protected bool m_bMedicHeld;
+	// A helper this close can leave the push for a man who cannot treat himself.
+	protected static const float MEDIC_NEAR_M = 40;
+	protected static const float MEDIC_TREAT_M = 2.5;
 	protected ref array<ref Shape> m_aThoughtShapes = {};
 	protected ref array<ref KK_AttackThought> m_aThoughts = {};
 	protected bool m_bThoughtTick;
@@ -439,13 +442,24 @@ class KK_AttackActivity : SCR_AIActivityBase
 		bool waypointFollows = HasFollowingWaypoint();
 		bool medic = KK_GarrisonHold.AttackMedicEnabled();
 		bool contact = SquadContactOpen();
+		if (!medic)
+			EndTreatment();
+		else
+			UpdateTreatment(now);
+
 		foreach (KK_AttackPair healPair : m_aPairs)
 		{
 			if (!healPair)
 				continue;
 
 			foreach (AIAgent healAgent : healPair.m_aAgents)
+			{
+				KK_GarrisonHold.SetAttackCombat(
+					healAgent,
+					SoldierContact(healAgent) || contact
+				);
 				KK_GarrisonHold.SetAttackHealOpen(healAgent, AttackHealReady(healAgent));
+			}
 		}
 
 		// Heal is opened first. Engage then sees a man who is already
@@ -458,10 +472,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 			foreach (AIAgent engageAgent : engagePair.m_aAgents)
 				KK_GarrisonHold.PressPerceivedEnemy(engageAgent);
 		}
-		if (!medic || contact)
-			EndTreatment(contact);
-		else
-			UpdateTreatment(now);
+
+		DriveTreatment(now);
 
 		bool fightersIn = FightersInside();
 		if (!medic && squadAtPoint && waypointFollows)
@@ -481,7 +493,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		{
 			if (contact)
 			{
-				if ((squadAtPoint || WalkersInside()) && !SquadHealBusy())
+				if ((squadAtPoint || WalkersInside()) && !TreatmentBlocksHandoff() && !SquadHealBusy())
 				{
 					CompleteAttack();
 					return 0;
@@ -804,7 +816,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (IsReleased(agent))
 			why = "on the point, fighting";
 		else if (ServingTreatment(agent))
-			why = "treatment";
+			why = TreatmentWhy(agent);
 		else if (KK_GarrisonHold.HealPreparing(agent))
 			why = "preparing to heal";
 		else if (KK_GarrisonHold.HealStillOpen(agent))
@@ -812,6 +824,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		else if (
 			body &&
 			KK_GarrisonHold.CanSelfHeal(agent) &&
+			KK_GarrisonHold.HealAfterHitReady(agent) &&
 			(SoldierContact(agent) || SquadContactOpen()) &&
 			!AtHealCover(agent)
 		)
@@ -7546,9 +7559,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 	// Hurt, able to heal, and in a fight. Safe cover first, unless a close
 	// enemy still has to be dealt with. The heal itself waits until he
-	// is on cover the threat cannot see.
+	// is on cover the threat cannot see. A fresh hit keeps him on the fight.
 	protected bool HoldHealOrCover(AIAgent agent, KK_AttackMover mover, float now)
 	{
+		if (ServingTreatment(agent))
+			return HoldTreatment(agent, mover, now);
+
 		if (HoldSelfHeal(agent, mover, now))
 			return true;
 
@@ -7564,6 +7580,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 			return true;
 
 		if (!KK_GarrisonHold.CanSelfHeal(agent))
+		{
+			ClearHealCover(agent);
+			return false;
+		}
+
+		if (!KK_GarrisonHold.HealAfterHitReady(agent))
 		{
 			ClearHealCover(agent);
 			return false;
@@ -7605,17 +7627,24 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 	// In a fight he heals only on cover the threat cannot see, and only
 	// while no close enemy is on him. Out of contact he can heal where
-	// he stands. Once that heal has started, contact and cover do not
-	// take it back.
+	// he stands. After a hit he stays on the fight until that wait ends.
+	// Once that heal has started, contact and cover do not take it back.
+	// A medic on a patient treats that man first.
 	protected bool AttackHealReady(AIAgent agent)
 	{
 		if (!agent)
 			return false;
 
+		if (agent == m_Medic && m_MedicPatient && NeedsMedicHelp(m_MedicPatient))
+			return KK_GarrisonHold.TreatingOther(agent);
+
 		if (KK_GarrisonHold.HealStillOpen(agent) || KK_GarrisonHold.HealStarted(agent))
 			return true;
 
 		if (!KK_GarrisonHold.CanSelfHeal(agent))
+			return false;
+
+		if (!KK_GarrisonHold.HealAfterHitReady(agent))
 			return false;
 
 		IEntity body = agent.GetControlledEntity();
@@ -7690,6 +7719,51 @@ class KK_AttackActivity : SCR_AIActivityBase
 				!KK_AgentMove.CrossingObstacle(agent) &&
 				!ObstacleBetweenCover(body, goal)
 			);
+		// The run to heal cover is a normal cover run. A close enemy, or
+		// a shot he still owes, plants him and he fights through, then
+		// the same spot stays queued.
+		if (!arrived && !healingHere)
+		{
+			IEntity closeEnemy;
+			vector closeAim;
+			bool closeThreat = KK_GarrisonHold.SpottedWithinAttackClose(body, closeEnemy, closeAim);
+			bool shootFirst = closeThreat || ShotBeforeCover(agent, body, now);
+			if (shootFirst)
+			{
+				KK_GarrisonHold.SetCoverScramble(body, false);
+				KK_GarrisonHold.SetCoverApproach(body, false);
+				KK_GarrisonHold.SetCoverSnap(body, false);
+				KK_GarrisonHold.SetBoundSprint(body, false);
+				KK_GarrisonHold.LockSprintMove(body, false);
+				KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
+				KK_GarrisonHold.PlantForContact(body);
+				ApplyWeaponForSpeed(agent, EMovementType.IDLE);
+				KK_GarrisonHold.RaiseAfterSprint(agent);
+				KK_GarrisonHold.PressPerceivedEnemy(agent);
+				if (OpenCoverDoor(agent, goal))
+					return true;
+
+				KK_GarrisonHold.SetCoverSprintGoal(body, goal);
+				vector shootGoal = KK_AgentMove.PastObstacle(m_Group, body, goal);
+				KK_GarrisonHold.SetCoverMoveGoal(body, shootGoal);
+				if (
+					!m_mHealCoverOrder.Contains(agent) &&
+					KK_AgentMove.Issue(
+						this,
+						m_Group,
+						agent,
+						goal,
+						m_mSoloHandlers,
+						KK_AgentMove.EnterBuildingPriorityLevel(),
+						EMovementType.SPRINT
+					)
+				)
+					m_mHealCoverOrder.Set(agent, now);
+
+				return true;
+			}
+		}
+
 		if (!arrived)
 		{
 			if (
@@ -9319,7 +9393,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (!body)
 			return;
 
-		if (raised && KK_GarrisonHold.HealHolding(agent))
+		if (raised && (KK_GarrisonHold.HealHolding(agent) || KK_GarrisonHold.MedicDetail(agent)))
 			return;
 
 		CharacterControllerComponent controller =
@@ -9489,7 +9563,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 		if (KK_GarrisonHold.IsDown(agent))
 			return true;
 
-		return KK_GarrisonHold.NeedsMedical(agent);
+		return KK_GarrisonHold.HealWarranted(agent);
 	}
 
 	// Fighters still on the push, all of them inside the finish distance.
@@ -9601,12 +9675,12 @@ class KK_AttackActivity : SCR_AIActivityBase
 	// An item is already in someone's hands. The push waits for that gesture.
 	protected bool GestureInProgress()
 	{
-		if (m_Medic && KK_GarrisonHold.HealHolding(m_Medic))
+		if (m_Medic && KK_GarrisonHold.HealGesturePlaying(m_Medic))
 			return true;
 
 		foreach (AIAgent agent : m_Treatment)
 		{
-			if (agent && KK_GarrisonHold.HealHolding(agent))
+			if (agent && KK_GarrisonHold.HealGesturePlaying(agent))
 				return true;
 		}
 
@@ -9651,7 +9725,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 			if (medicBusy && (agent == m_Medic || agent == m_MedicPatient))
 				continue;
 
-			if (keepGesture && KK_GarrisonHold.HealHolding(agent))
+			if (keepGesture && KK_GarrisonHold.HealGesturePlaying(agent))
 				continue;
 
 			release.Insert(agent);
@@ -9659,8 +9733,7 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		foreach (AIAgent agent : release)
 		{
-			KK_GarrisonHold.SetMedicDetail(agent, false);
-			RestorePace(agent);
+			ReleaseTreatmentHold(agent);
 			m_Treatment.RemoveItem(agent);
 		}
 
@@ -9672,6 +9745,8 @@ class KK_AttackActivity : SCR_AIActivityBase
 		m_bMedicHeld = false;
 	}
 
+	// Pair a nearby helper with a man who cannot treat himself. The cover
+	// run and the heal itself happen in DriveTreatment, including in a fight.
 	protected void UpdateTreatment(float now)
 	{
 		array<AIAgent> patients = {};
@@ -9682,59 +9757,78 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 			foreach (AIAgent agent : pair.m_aAgents)
 			{
-				if (NeedsTreatment(agent))
+				if (NeedsMedicHelp(agent))
 					patients.Insert(agent);
 			}
-		}
-
-		if (patients.Count() == 0)
-		{
-			EndTreatment(true);
-			return;
 		}
 
 		bool medicBusy = GestureInProgress();
 		AIAgent busyMedic = m_Medic;
 		AIAgent busyPatient = m_MedicPatient;
 
-		AIAgent patient = PickPatient(patients);
+		AIAgent patient = null;
 		AIAgent medic = null;
-		bool standingNeedsHelp = patient && !KK_GarrisonHold.IsDown(patient) && !KK_GarrisonHold.CanTreatPatient(patient, patient);
-		if (patient && (KK_GarrisonHold.IsDown(patient) || standingNeedsHelp))
-			medic = PickMedic(patient);
+		if (medicBusy && busyMedic && busyPatient)
+		{
+			patient = busyPatient;
+			medic = busyMedic;
+		}
+		else if (PairStillValid(m_Medic, m_MedicPatient))
+		{
+			patient = m_MedicPatient;
+			medic = m_Medic;
+		}
+		else
+		{
+			foreach (AIAgent candidate : patients)
+			{
+				AIAgent helper = PickMedic(candidate);
+				if (!helper || !candidate.GetControlledEntity())
+					continue;
+
+				if (!patient)
+				{
+					patient = candidate;
+					medic = helper;
+					continue;
+				}
+
+				bool candidateDown = KK_GarrisonHold.IsDown(candidate);
+				bool patientDown = KK_GarrisonHold.IsDown(patient);
+				if (candidateDown && !patientDown)
+				{
+					patient = candidate;
+					medic = helper;
+					continue;
+				}
+
+				if (candidateDown != patientDown || !patient.GetControlledEntity())
+					continue;
+
+				float candidateAlong = FlatDistance(candidate.GetControlledEntity().GetOrigin(), m_vTarget);
+				float patientAlong = FlatDistance(patient.GetControlledEntity().GetOrigin(), m_vTarget);
+				if (candidateAlong > patientAlong)
+				{
+					patient = candidate;
+					medic = helper;
+				}
+			}
+		}
+
+		if (!patient || !medic)
+		{
+			EndTreatment(true);
+			return;
+		}
 
 		ref set<AIAgent> next = new set<AIAgent>();
-		foreach (AIAgent agent : patients)
-		{
-			if (KK_GarrisonHold.IsDown(agent))
-			{
-				next.Insert(agent);
-				continue;
-			}
-
-			if (KK_GarrisonHold.CanTreatPatient(agent, agent) || (agent == patient && medic))
-				next.Insert(agent);
-		}
-
-		if (medic)
-			next.Insert(medic);
-
-		if (medicBusy)
-		{
-			if (busyMedic)
-				next.Insert(busyMedic);
-
-			if (busyPatient)
-				next.Insert(busyPatient);
-		}
+		next.Insert(patient);
+		next.Insert(medic);
 
 		foreach (AIAgent agent : m_Treatment)
 		{
 			if (agent && !next.Contains(agent))
-			{
-				KK_GarrisonHold.SetMedicDetail(agent, false);
-				RestorePace(agent);
-			}
+				ReleaseTreatmentHold(agent);
 		}
 
 		foreach (AIAgent agent : next)
@@ -9754,108 +9848,393 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 		m_Treatment.Clear();
 		foreach (AIAgent agent : next)
-		{
 			m_Treatment.Insert(agent);
-			KK_GarrisonHold.SetMedicDetail(agent, true);
-		}
 
-		if (medicBusy)
-		{
-			m_Medic = busyMedic;
-			m_MedicPatient = busyPatient;
-			return;
-		}
-
+		KK_GarrisonHold.SetMedicDuty(medic, true);
 		m_Medic = medic;
 		m_MedicPatient = patient;
+	}
 
-		foreach (AIAgent agent : patients)
+	protected void DriveTreatment(float now)
+	{
+		foreach (AIAgent agent : m_Treatment)
 		{
-			if (next.Contains(agent))
-				HoldPatient(agent);
+			if (!agent)
+				continue;
+
+			HoldTreatment(agent, MoverFor(agent), now);
+		}
+	}
+
+	// Down, or hurt and unable to treat himself. A man who can bandage
+	// himself stays on the self-heal path. A man still on his feet keeps
+	// fighting until the wait after the hit has passed. A pair already
+	// pulled stays pulled.
+	protected bool NeedsMedicHelp(AIAgent agent)
+	{
+		if (!NeedsTreatment(agent))
+			return false;
+
+		if (KK_GarrisonHold.IsDown(agent))
+			return true;
+
+		if (KK_GarrisonHold.CanTreatPatient(agent, agent))
+			return false;
+
+		if (ServingTreatment(agent))
+			return true;
+
+		return KK_GarrisonHold.HealAfterHitReady(agent);
+	}
+
+	protected bool PairStillValid(AIAgent medic, AIAgent patient)
+	{
+		if (!medic || !patient || !CanFight(medic) || !NeedsMedicHelp(patient))
+			return false;
+
+		if (!medic.GetControlledEntity() || !patient.GetControlledEntity())
+			return false;
+
+		if (!KK_GarrisonHold.CanTreatPatient(medic, patient))
+			return false;
+
+		float apart = FlatDistance(
+			medic.GetControlledEntity().GetOrigin(),
+			patient.GetControlledEntity().GetOrigin()
+		);
+		if (apart <= MEDIC_NEAR_M)
+			return true;
+
+		return m_mHealCover.Contains(medic) || KK_GarrisonHold.HealHolding(medic);
+	}
+
+	// Cover run, wait for the partner, then the same heal actuators as
+	// a self-heal. A close enemy still plants him to fight through.
+	protected bool HoldTreatment(AIAgent agent, KK_AttackMover mover, float now)
+	{
+		if (!agent || !ServingTreatment(agent))
+			return false;
+
+		if (mover)
+			mover.m_sFeet = TreatmentWhy(agent);
+
+		// A medic finishes a self-heal gesture already playing, then treats
+		// the patient. A drawn bandage for the patient stays on that job.
+		if (agent == m_Medic)
+		{
+			if (
+				KK_GarrisonHold.HealGesturePlaying(agent) &&
+				!KK_GarrisonHold.TreatingOther(agent)
+			)
+				return HoldSelfHeal(agent, mover, now);
+		}
+		else if (HoldSelfHeal(agent, mover, now))
+			return true;
+
+		IEntity body = agent.GetControlledEntity();
+		if (!body)
+			return true;
+
+		if (agent == m_MedicPatient && KK_GarrisonHold.IsDown(agent))
+			return true;
+
+		IEntity closeEnemy;
+		vector closeAim;
+		if (CanFight(agent) && KK_GarrisonHold.SpottedWithinAttackClose(body, closeEnemy, closeAim))
+		{
+			KK_GarrisonHold.SetMedicDetail(agent, false);
+			KK_GarrisonHold.SetMedicHold(body, false);
+			KK_GarrisonHold.SetCoverScramble(body, false);
+			KK_GarrisonHold.SetBoundSprint(body, false);
+			KK_GarrisonHold.LockSprintMove(body, false);
+			KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
+			KK_GarrisonHold.PlantForContact(body);
+			ApplyWeaponForSpeed(agent, EMovementType.IDLE);
+			KK_GarrisonHold.RaiseAfterSprint(agent);
+			KK_GarrisonHold.PressPerceivedEnemy(agent);
+			return true;
 		}
 
-		if (!medic || !patient)
+		bool contact = TreatmentContact();
+		if (contact)
+			EnsurePairHealCover();
+		else
+		{
+			ClearHealCover(m_Medic);
+			ClearHealCover(m_MedicPatient);
+		}
+
+		if (!PairReadyToTreat())
+		{
+			if (contact && PairCoverHidden() && CanFight(agent))
+			{
+				if (AtHealCover(agent) && !PartnerAtHealCover(agent))
+				{
+					WaitAtHealCover(agent);
+					return true;
+				}
+
+				HoldHealCover(agent, now);
+				return true;
+			}
+
+			if (agent == m_Medic)
+				CloseOnPatient(now);
+			else
+				HoldPatient(agent);
+
+			return true;
+		}
+
+		BeginPairTreat();
+		return true;
+	}
+
+	protected string TreatmentWhy(AIAgent agent)
+	{
+		if (!agent)
+			return "treatment";
+
+		if (agent == m_Medic && KK_GarrisonHold.TreatingOther(agent))
+			return "treating partner";
+
+		if (agent == m_MedicPatient && m_Medic && KK_GarrisonHold.TreatingOther(m_Medic))
+			return "being treated";
+
+		if (
+			agent == m_Medic &&
+			KK_GarrisonHold.HealGesturePlaying(agent) &&
+			!KK_GarrisonHold.TreatingOther(agent)
+		)
+			return "healing";
+
+		if (agent != m_Medic && KK_GarrisonHold.HealHolding(agent))
+			return "healing";
+
+		IEntity body = agent.GetControlledEntity();
+		IEntity closeEnemy;
+		vector closeAim;
+		if (body && KK_GarrisonHold.SpottedWithinAttackClose(body, closeEnemy, closeAim))
+			return "treatment, enemy close";
+
+		if (PairReadyToTreat())
+		{
+			if (agent == m_Medic)
+				return "treating partner";
+
+			return "waiting to be treated";
+		}
+
+		if (TreatmentContact() && PairCoverHidden())
+		{
+			if (AtHealCover(agent) && !PartnerAtHealCover(agent))
+				return "waiting at heal cover";
+
+			if (m_mHealCover.Contains(agent))
+				return "going to heal cover";
+
+			return "looking for heal cover";
+		}
+
+		if (agent == m_Medic)
+			return "closing on patient";
+
+		return "waiting for medic";
+	}
+
+	protected bool TreatmentContact()
+	{
+		if (SquadContactOpen())
+			return true;
+
+		if (m_Medic && SoldierContact(m_Medic))
+			return true;
+
+		if (m_MedicPatient && SoldierContact(m_MedicPatient))
+			return true;
+
+		return false;
+	}
+
+	protected void EnsurePairHealCover()
+	{
+		if (!m_Medic || !m_MedicPatient)
 			return;
 
-		IEntity medicBody = medic.GetControlledEntity();
-		IEntity patientBody = patient.GetControlledEntity();
+		IEntity medicBody = m_Medic.GetControlledEntity();
+		IEntity patientBody = m_MedicPatient.GetControlledEntity();
 		if (!medicBody || !patientBody)
 			return;
 
-		float apart = FlatDistance(medicBody.GetOrigin(), patientBody.GetOrigin());
-		if (apart > 2.5)
+		vector spot;
+		bool have = false;
+		if (m_mHealCover.Contains(m_Medic))
 		{
-			m_bMedicHeld = false;
-			KK_GarrisonHold.SetMedicHold(medicBody, false);
-
-			if (now - m_fMedicOrderAt >= KK_AgentMove.REISSUE_INTERVAL_MS)
-			{
-				KK_GarrisonHold.SetBoundSprint(medic, false);
-				KK_AgentMove.Issue(
-					this,
-					m_Group,
-					medic,
-					patientBody.GetOrigin(),
-					m_mSoloHandlers,
-					KK_AgentMove.PRIORITY_LEVEL,
-					EMovementType.WALK
-				);
-				m_fMedicOrderAt = now;
-			}
-
-			return;
+			spot = m_mHealCover.Get(m_Medic);
+			have = true;
+			if (
+				!KK_GarrisonHold.IsDown(m_MedicPatient) &&
+				m_mHealCover.Contains(m_MedicPatient) &&
+				FlatDistance(spot, m_mHealCover.Get(m_MedicPatient)) > 0.5
+			)
+				have = false;
 		}
+
+		if (!have)
+		{
+			if (KK_GarrisonHold.IsDown(m_MedicPatient))
+				spot = patientBody.GetOrigin();
+			else if (HealSpotHidden(patientBody, patientBody.GetOrigin()))
+				spot = patientBody.GetOrigin();
+			else if (!PickHealCover(patientBody, spot) && !PickHealCover(medicBody, spot))
+				spot = patientBody.GetOrigin();
+		}
+
+		m_mHealCover.Set(m_Medic, spot);
+		if (!KK_GarrisonHold.IsDown(m_MedicPatient))
+			m_mHealCover.Set(m_MedicPatient, spot);
+	}
+
+	protected bool PartnerAtHealCover(AIAgent agent)
+	{
+		AIAgent partner = HealPartner(agent);
+		if (!partner)
+			return false;
+
+		if (KK_GarrisonHold.IsDown(partner))
+			return true;
+
+		return AtHealCover(partner);
+	}
+
+	protected AIAgent HealPartner(AIAgent agent)
+	{
+		if (agent == m_Medic)
+			return m_MedicPatient;
+
+		if (agent == m_MedicPatient)
+			return m_Medic;
+
+		return null;
+	}
+
+	protected bool PairCoverHidden()
+	{
+		if (!m_Medic || !m_MedicPatient || !m_mHealCover.Contains(m_Medic))
+			return false;
+
+		IEntity medicBody = m_Medic.GetControlledEntity();
+		IEntity patientBody = m_MedicPatient.GetControlledEntity();
+		if (!medicBody || !patientBody)
+			return false;
+
+		vector spot = m_mHealCover.Get(m_Medic);
+		return HealSpotHidden(patientBody, spot) || HealSpotHidden(medicBody, spot);
+	}
+
+	protected bool PairReadyToTreat()
+	{
+		if (!m_Medic || !m_MedicPatient)
+			return false;
+
+		IEntity medicBody = m_Medic.GetControlledEntity();
+		IEntity patientBody = m_MedicPatient.GetControlledEntity();
+		if (!medicBody || !patientBody)
+			return false;
+
+		if (FlatDistance(medicBody.GetOrigin(), patientBody.GetOrigin()) > MEDIC_TREAT_M)
+			return false;
+
+		if (!TreatmentContact())
+			return true;
+
+		if (KK_GarrisonHold.IsDown(m_MedicPatient))
+			return true;
+
+		if (!PairCoverHidden())
+			return true;
+
+		return AtHealCover(m_Medic) && AtHealCover(m_MedicPatient);
+	}
+
+	protected void WaitAtHealCover(AIAgent agent)
+	{
+		if (!agent)
+			return;
+
+		IEntity body = agent.GetControlledEntity();
+		if (!body)
+			return;
+
+		CancelAgent(agent);
+		KK_AgentMove.SetWantedSpeed(agent, EMovementType.IDLE);
+		KK_GarrisonHold.BrakeToZero(body);
+		KK_GarrisonHold.SetCoverScramble(body, false);
+		KK_GarrisonHold.SetCoverApproach(body, false);
+		KK_GarrisonHold.SetCoverSnap(body, false);
+		KK_GarrisonHold.SetBoundSprint(body, false);
+		KK_GarrisonHold.LockSprintMove(body, false);
+		KK_GarrisonHold.SetPinned(body, true);
+		SetContactStance(agent, ECharacterStance.CROUCH);
+	}
+
+	protected void CloseOnPatient(float now)
+	{
+		if (!m_Medic || !m_MedicPatient)
+			return;
+
+		IEntity medicBody = m_Medic.GetControlledEntity();
+		IEntity patientBody = m_MedicPatient.GetControlledEntity();
+		if (!medicBody || !patientBody)
+			return;
+
+		m_bMedicHeld = false;
+		KK_GarrisonHold.SetMedicHold(medicBody, false);
+		KK_GarrisonHold.SetMedicDetail(m_Medic, false);
+		KK_GarrisonHold.SetCoverApproach(medicBody, false);
+		KK_GarrisonHold.SetCoverSnap(medicBody, false);
+		KK_GarrisonHold.SetBoundSprint(m_Medic, false);
+
+		// The close is a run. An aimed combat move would walk that step.
+		KK_AgentMove.SetWantedSpeed(m_Medic, EMovementType.RUN);
+		FreeAdvanceFeet(m_Medic);
+		ApplyWeaponForSpeed(m_Medic, EMovementType.RUN);
+
+		if (now - m_fMedicOrderAt < KK_AgentMove.REISSUE_INTERVAL_MS)
+			return;
+
+		KK_AgentMove.Issue(
+			this,
+			m_Group,
+			m_Medic,
+			patientBody.GetOrigin(),
+			m_mSoloHandlers,
+			KK_AgentMove.PRIORITY_LEVEL,
+			EMovementType.RUN
+		);
+		m_fMedicOrderAt = now;
+	}
+
+	protected void BeginPairTreat()
+	{
+		if (!m_Medic || !m_MedicPatient)
+			return;
+
+		IEntity medicBody = m_Medic.GetControlledEntity();
+		if (!medicBody)
+			return;
 
 		if (!m_bMedicHeld)
 		{
-			CancelAgent(medic);
+			CancelAgent(m_Medic);
 			m_bMedicHeld = true;
 		}
 
+		KK_GarrisonHold.SetMedicDetail(m_Medic, true);
 		KK_GarrisonHold.SetMedicHold(medicBody, true);
-		KK_GarrisonHold.TryMedicTreat(medic, patient);
-	}
-
-	protected AIAgent PickPatient(array<AIAgent> patients)
-	{
-		AIAgent bestDown;
-		float bestDownDist = 0;
-		AIAgent bestHurt;
-		float bestHurtDist = 0;
-		bool haveDown;
-		bool haveHurt;
-
-		foreach (AIAgent patient : patients)
-		{
-			if (!patient || !patient.GetControlledEntity())
-				continue;
-
-			float along = FlatDistance(patient.GetControlledEntity().GetOrigin(), m_vTarget);
-			if (KK_GarrisonHold.IsDown(patient))
-			{
-				if (!haveDown || along > bestDownDist)
-				{
-					bestDown = patient;
-					bestDownDist = along;
-					haveDown = true;
-				}
-
-				continue;
-			}
-
-			if (!haveHurt || along > bestHurtDist)
-			{
-				bestHurt = patient;
-				bestHurtDist = along;
-				haveHurt = true;
-			}
-		}
-
-		if (haveDown)
-			return bestDown;
-
-		return bestHurt;
+		HoldPatient(m_MedicPatient);
+		KK_GarrisonHold.HoldForHeal(m_Medic);
+		KK_GarrisonHold.TryMedicTreat(m_Medic, m_MedicPatient);
 	}
 
 	protected AIAgent PickMedic(AIAgent patient)
@@ -9880,7 +10259,16 @@ class KK_AttackActivity : SCR_AIActivityBase
 				if (!KK_GarrisonHold.CanTreatPatient(agent, patient))
 					continue;
 
+				if (
+					!KK_GarrisonHold.IsDown(patient) &&
+					!KK_GarrisonHold.HealAfterHitReady(agent)
+				)
+					continue;
+
 				float distance = FlatDistance(agent.GetControlledEntity().GetOrigin(), origin);
+				if (distance > MEDIC_NEAR_M)
+					continue;
+
 				if (best && distance >= bestDist)
 					continue;
 
@@ -9892,9 +10280,24 @@ class KK_AttackActivity : SCR_AIActivityBase
 		return best;
 	}
 
+	protected void ReleaseTreatmentHold(AIAgent agent)
+	{
+		if (!agent)
+			return;
+
+		KK_GarrisonHold.SetMedicDetail(agent, false);
+		KK_GarrisonHold.SetMedicDuty(agent, false);
+		KK_GarrisonHold.SetMedicHold(agent, false);
+		KK_GarrisonHold.ReleaseHealCommit(agent);
+		KK_GarrisonHold.ReleaseHealHold(agent);
+		ClearHealCover(agent);
+		RestorePace(agent);
+		KK_GarrisonHold.RaiseAfterSprint(agent);
+	}
+
 	protected void RestorePace(AIAgent agent)
 	{
-		if (!agent || KK_GarrisonHold.HealHolding(agent))
+		if (!agent || KK_GarrisonHold.HealGesturePlaying(agent))
 			return;
 
 		KK_GarrisonHold.SetMedicHold(agent, false);
@@ -9902,12 +10305,13 @@ class KK_AttackActivity : SCR_AIActivityBase
 
 	protected void HoldPatient(AIAgent patient)
 	{
-		if (!patient)
+		if (!patient || KK_GarrisonHold.IsDown(patient))
 			return;
 
+		// The patient keeps his rifle and can still shoot. Only the medic
+		// puts the weapon away for the bandage.
 		KK_GarrisonHold.SetBoundSprint(patient, false);
-		if (!KK_GarrisonHold.IsDown(patient))
-			KK_GarrisonHold.HoldForHeal(patient);
+		KK_GarrisonHold.SetMedicHold(patient, true);
 	}
 
 	protected void PullOffPush(AIAgent agent)

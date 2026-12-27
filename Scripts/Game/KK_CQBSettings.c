@@ -153,7 +153,7 @@ modded class SCR_BaseGameMode
 	[Attribute("1", UIWidgets.CheckBox, "Allow AI on attack waypoints to engage more quickly than what vanilla AI allows by skipping enemy confirmation stage when a target is first spotted.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngage;
 
-	[Attribute("1", UIWidgets.CheckBox, "If enabled, a medic leaves an attack push to treat men who are down or still need treatment, behind the squad. Everyone else keeps moving. A live contact keeps them in the fight. With another waypoint queued, the squad waits at the point until those men catch up and the squad has treated what it can.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "If enabled, a nearby man leaves an attack push to treat a teammate who is down or cannot treat himself. They take heal cover together, wait for each other, and treat once they meet. The cover run can fight through. Everyone else keeps moving. With another waypoint queued, the squad waits at the point until those men catch up and the squad has treated what it can.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackMedic;
 
 	[Attribute("0", UIWidgets.ComboBox, "Off draws nothing. Basic is the pace, the pair, and why his feet are doing what they are doing. Verbose adds the step distance, speed, how long he has stood, and the locks that can hold him after a fight.", "", ParamEnumArray.FromEnum(KK_EAttackDebug), category: "Koopky CQB/Attack")]
@@ -293,6 +293,12 @@ modded class SCR_BaseGameMode
 
 	[Attribute("8", UIWidgets.EditBox, "Seconds the enemy must stay out of sight before a partial magazine is topped off. An empty gun still reloads immediately. 0 tops off as soon as sight is lost.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_OutOfSight;
+
+	[Attribute("8", UIWidgets.EditBox, "Seconds a soldier on a clear, garrison, or attack keeps fighting after a hit before he tries to heal. Another hit starts the wait over. 0 lets him heal at once. A man who is down still gets a medic immediately.", category: "Koopky CQB/Combat")]
+	protected float m_fKK_HealAfterHit;
+
+	[Attribute("0", UIWidgets.EditBox, "In combat, bandage or use morphine once blood is at or below this percent remaining, or the wound is already serious. 0 uses the game's own blood-loss line. Out of combat he still treats a light wound at once. 100 treats any blood loss in combat.", category: "Koopky CQB/Combat")]
+	protected float m_fKK_CombatHealBlood;
 
 	[Attribute("1", UIWidgets.CheckBox, "Under threat, start the reload and run to the cluster node farthest from the threat. He still goes if the way there crosses the threat. A squadmate or a short step is used when the building has no node. Off reloads in place.", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_ReloadCover;
@@ -553,6 +559,9 @@ modded class SCR_BaseGameMode
 			m_fKK_ShotMenPerTick = KK_ClampShotMenPerTick(m_fKK_ShotMenPerTick);
 			KK_ReadFloat(context, "ReloadRemainder", m_fKK_ReloadRemainder);
 			KK_ReadFloat(context, "OutOfSight", m_fKK_OutOfSight);
+			KK_ReadFloat(context, "HealAfterHit", m_fKK_HealAfterHit);
+			KK_ReadFloat(context, "CombatHealBlood", m_fKK_CombatHealBlood);
+			m_fKK_CombatHealBlood = KK_ClampCombatHealBlood(m_fKK_CombatHealBlood);
 			KK_ReadBool(context, "ReloadCover", m_bKK_ReloadCover);
 			KK_ReadBool(context, "ReloadSprint", m_bKK_ReloadSprint);
 			KK_ReadBool(context, "SidearmThenRelease", m_bKK_SidearmThenRelease);
@@ -774,6 +783,8 @@ modded class SCR_BaseGameMode
 		context.WriteValue("ShotMenPerTick", KK_GetShotMenPerTick());
 		context.WriteValue("ReloadRemainder", m_fKK_ReloadRemainder);
 		context.WriteValue("OutOfSight", m_fKK_OutOfSight);
+		context.WriteValue("HealAfterHit", KK_GetHealAfterHit());
+		context.WriteValue("CombatHealBlood", KK_GetCombatHealBlood());
 		context.WriteValue("ReloadCover", m_bKK_ReloadCover);
 		context.WriteValue("ReloadSprint", m_bKK_ReloadSprint);
 		context.WriteValue("SidearmThenRelease", m_bKK_SidearmThenRelease);
@@ -1256,6 +1267,16 @@ modded class SCR_BaseGameMode
 		return Math.Max(m_fKK_OutOfSight, 0);
 	}
 
+	float KK_GetHealAfterHit()
+	{
+		return Math.Max(m_fKK_HealAfterHit, 0);
+	}
+
+	float KK_GetCombatHealBlood()
+	{
+		return KK_ClampCombatHealBlood(m_fKK_CombatHealBlood);
+	}
+
 	bool KK_GetReloadCover()
 	{
 		return m_bKK_ReloadCover;
@@ -1524,6 +1545,19 @@ modded class SCR_BaseGameMode
 		m_fKK_ReloadRemainder = value;
 	}
 	void KK_SetOutOfSight(float value) { m_fKK_OutOfSight = Math.Max(value, 0); }
+	void KK_SetHealAfterHit(float value) { m_fKK_HealAfterHit = Math.Max(value, 0); }
+	void KK_SetCombatHealBlood(float value) { m_fKK_CombatHealBlood = KK_ClampCombatHealBlood(value); }
+
+	protected float KK_ClampCombatHealBlood(float value)
+	{
+		if (value < 0)
+			return 0;
+
+		if (value > 100)
+			return 100;
+
+		return value;
+	}
 	void KK_SetReloadCover(bool value) { m_bKK_ReloadCover = value; }
 	void KK_SetReloadSprint(bool value) { m_bKK_ReloadSprint = value; }
 	void KK_SetSidearmThenRelease(bool value) { m_bKK_SidearmThenRelease = value; }

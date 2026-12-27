@@ -39,7 +39,11 @@ A soldier who leaves his post is pulled back on an interval. He rotates to anoth
 
 Outdoor push orders under the Attack page of the commanding menu, or from the Game Master Koopky bar. With nothing else queued, every pace holds at the point. Another waypoint queued starts when the squad arrives.
 
-**Attack medic** is on by default. A medic leaves the push to treat men who are down or still need treatment, behind the squad. Everyone else keeps moving. A live contact keeps them in the fight. With another waypoint queued, the squad waits at the point until those men catch up and the squad has treated what it can.
+**Attack medic** is on by default. A nearby man leaves the push to treat a teammate who is down or cannot treat himself. In a fight they pick the same heal cover, run there the way a cover run does, wait for each other, and treat once they meet. Everyone else keeps moving. With another waypoint queued, the squad waits at the point until those men catch up and the squad has treated what it can.
+
+After a hit, a soldier on a clear, garrison, or attack keeps fighting for **Heal after hit** before he tries to heal (8 s by default). Another hit starts that wait over. 0 lets him heal at once. A man who is down still gets a medic at once. A heal that has already started finishes.
+
+Out of combat he still bandages a light wound at once. In combat he waits until blood has fallen to **Combat heal blood**, or the wound is already serious enough to limp or drop health to the moderate line. 0 uses the game's own blood-loss line. Morphine waits on that same combat check.
 
 - **Advance.** Pairs step toward the point, pause, and scan.
 - **Bound.** The same push, with pairs bounding by lane. A bound sprint does not take the engage shot.
@@ -62,6 +66,10 @@ Outdoor push orders under the Attack page of the commanding menu, or from the Ga
 **Pass through characters** is off by default. While clearing or garrisoning, squad members pass through other characters for the whole order. A player in the squad keeps normal collision. Walls, doors, and the ground stay solid.
 
 ## Combat
+
+**Heal after hit** is how long a soldier on a clear, garrison, or attack keeps fighting after a hit before he tries to heal (8 s by default). Another hit starts that wait over. 0 lets him heal at once. A man who is down still gets a medic at once.
+
+**Combat heal blood** is how far blood may fall in combat before he bandages or uses morphine (0 by default, which uses the game's own blood-loss line). A limp, a wounded limb, or health already at the moderate line still counts as urgent. Out of combat he still treats a light wound at once.
 
 While a soldier is clearing, garrisoning, or attacking, **Recognition speed** replaces his normal speed, then returns when the order ends. 1 is normal by default. **Stay sharp under fire** is on by default. Suppression does not slow recognition, and the first shot does not wait. On an attack he recognizes much faster than alerted for the whole order, and that rate is still scaled by **Recognition speed**.
 
