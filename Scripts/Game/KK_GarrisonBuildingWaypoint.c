@@ -4,58 +4,58 @@ class KK_GarrisonBuildingWaypointClass : SCR_AIWaypointClass
 
 class KK_GarrisonBuildingWaypoint : SCR_AIWaypoint
 {
-	[Attribute("75", UIWidgets.EditBox, "Building search radius")]
+	[Attribute("75", UIWidgets.EditBox, "Garrison building search radius (m)")]
 	protected float m_fBuildingSearchRadius;
 
-	[Attribute("2.5", UIWidgets.EditBox, "Horizontal sample spacing")]
+	[Attribute("2.5", UIWidgets.EditBox, "Horizontal sample spacing (m)")]
 	protected float m_fHorizontalSpacing;
 
-	[Attribute("1.0", UIWidgets.EditBox, "Vertical sample spacing")]
+	[Attribute("1.0", UIWidgets.EditBox, "Vertical sample spacing (m)")]
 	protected float m_fVerticalSpacing;
 
-	[Attribute("1.25", UIWidgets.EditBox, "Sample deduplication distance")]
+	[Attribute("1.25", UIWidgets.EditBox, "Merge nearby points (m)")]
 	protected float m_fDeduplicateDistance;
 
-	[Attribute("4", UIWidgets.EditBox, "Room-like cluster radius")]
+	[Attribute("4", UIWidgets.EditBox, "Room size (m)")]
 	protected float m_fClusterRadius;
 
-	[Attribute("2.5", UIWidgets.EditBox, "Distance considered arrived")]
+	[Attribute("2.5", UIWidgets.EditBox, "Garrison arrival distance (m)")]
 	protected float m_fArrivalRadius;
 
-	[Attribute("5", UIWidgets.EditBox, "Allowed combat reposition radius")]
+	[Attribute("5", UIWidgets.EditBox, "Garrison hold radius (m)")]
 	protected float m_fHoldRadius;
 
-	[Attribute("1", UIWidgets.EditBox, "Hold radius for a placed window, door, or post")]
+	[Attribute("1", UIWidgets.EditBox, "Placed waypoint hold radius (m)")]
 	protected float m_fAuthoredHoldRadius;
 
-	[Attribute("3", UIWidgets.EditBox, "Seconds between hold corrections")]
+	[Attribute("3", UIWidgets.EditBox, "Garrison pull-back interval (s)")]
 	protected float m_fReassignmentInterval;
 
-	[Attribute("20", UIWidgets.EditBox, "Minimum seconds at a post before rotating")]
+	[Attribute("20", UIWidgets.EditBox, "Garrison rotate minimum (s)")]
 	protected float m_fRotateIntervalMin;
 
-	[Attribute("60", UIWidgets.EditBox, "Maximum seconds at a post before rotating")]
+	[Attribute("60", UIWidgets.EditBox, "Garrison rotate maximum (s)")]
 	protected float m_fRotateIntervalMax;
 
-	[Attribute("1", UIWidgets.CheckBox, "Rotate to another post even while in combat")]
+	[Attribute("1", UIWidgets.CheckBox, "Rotate during combat")]
 	protected bool m_bRotateDuringCombat = true;
 
-	[Attribute("45", UIWidgets.EditBox, "Movement timeout in seconds")]
+	[Attribute("45", UIWidgets.EditBox, "Garrison movement timeout (s)")]
 	protected float m_fMovementTimeout;
 
-	[Attribute("3", UIWidgets.EditBox, "Fail if standing still with no progress this many seconds")]
+	[Attribute("3", UIWidgets.EditBox, "Garrison no-progress timeout (s)")]
 	protected float m_fStuckTimeout;
 
-	[Attribute("1", UIWidgets.EditBox, "Attempts before a hold is unreachable")]
+	[Attribute("1", UIWidgets.EditBox, "Garrison retries")]
 	protected int m_iMaximumRetries;
 
-	[Attribute("1", UIWidgets.CheckBox, "If one node in a floor cluster is unreachable, fail the rest of that cluster")]
+	[Attribute("1", UIWidgets.CheckBox, "Garrison fails the rest of the room")]
 	protected bool m_bFailClusterOnUnreachable = true;
 
-	[Attribute("0", UIWidgets.CheckBox, "Mark doors and windows and prefer those posts")]
+	[Attribute("0", UIWidgets.CheckBox, "Hold doors and windows")]
 	protected bool m_bClassifyOpenings;
 
-	[Attribute("0", UIWidgets.CheckBox, "Draw interior debug points for this order")]
+	[Attribute("0", UIWidgets.CheckBox, "Draw interior points")]
 	protected bool m_bDebugDraw;
 
 	protected BaseBuilding m_OrderBuilding;

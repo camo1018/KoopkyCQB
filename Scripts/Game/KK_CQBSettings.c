@@ -39,313 +39,313 @@ modded class SCR_BaseGameMode
 	[Attribute("1.0", UIWidgets.EditBox, "Vertical sample spacing (m)", category: "Koopky CQB/Interior")]
 	protected float m_fKK_VerticalSpacing;
 
-	[Attribute("1.25", UIWidgets.EditBox, "Sample deduplication distance (m)", category: "Koopky CQB/Interior")]
+	[Attribute("1.25", UIWidgets.EditBox, "Merge nearby points (m)", category: "Koopky CQB/Interior")]
 	protected float m_fKK_DeduplicateDistance;
 
-	[Attribute("4", UIWidgets.EditBox, "Room-like cluster radius (m)", category: "Koopky CQB/Interior")]
+	[Attribute("4", UIWidgets.EditBox, "Room size (m)", category: "Koopky CQB/Interior")]
 	protected float m_fKK_ClusterRadius;
 
-	[Attribute("0", UIWidgets.CheckBox, "Drop interior points that are not walk-connected to the squad, including upper floors", category: "Koopky CQB/Interior")]
+	[Attribute("0", UIWidgets.CheckBox, "Drop floors that are not walk-connected", category: "Koopky CQB/Interior")]
 	protected bool m_bKK_FilterUnreachableIslands;
 
-	[Attribute("1", UIWidgets.CheckBox, "Drop points on grass, dirt, and other open ground. Floors, balconies, and roofs stay.", category: "Koopky CQB/Interior")]
+	[Attribute("1", UIWidgets.CheckBox, "Drop points on open ground. Floors, balconies, and roofs stay.", category: "Koopky CQB/Interior")]
 	protected bool m_bKK_FilterBuildingSurfaces;
 
 	[Attribute("1", UIWidgets.CheckBox, "Garrison after the last clear", category: "Koopky CQB/Clear")]
 	protected bool m_bKK_GarrisonAfterClear;
 
-	[Attribute("1", UIWidgets.CheckBox, "A player squad starts the clear on the floor and side where the order was placed", category: "Koopky CQB/Clear")]
+	[Attribute("1", UIWidgets.CheckBox, "Start from the order. A player squad starts on the floor and side where the order was placed.", category: "Koopky CQB/Clear")]
 	protected bool m_bKK_StartFromOrder;
 
-	[Attribute("3", UIWidgets.ComboBox, "How the squad splits up while clearing", "", ParamEnumArray.FromEnum(KK_EClearSpareMode))]
+	[Attribute("3", UIWidgets.ComboBox, "Clear squad split", "", ParamEnumArray.FromEnum(KK_EClearSpareMode), category: "Koopky CQB/Clear")]
 	protected KK_EClearSpareMode m_eKK_ClearSpareMode;
 
-	[Attribute("75", UIWidgets.EditBox, "Building search radius (m)", category: "Koopky CQB/Clear")]
+	[Attribute("75", UIWidgets.EditBox, "Clear building search radius (m)", category: "Koopky CQB/Clear")]
 	protected float m_fKK_ClearSearchRadius;
 
-	[Attribute("1", UIWidgets.EditBox, "Distance considered visited (m)", category: "Koopky CQB/Clear")]
+	[Attribute("1", UIWidgets.EditBox, "Clear visited distance (m)", category: "Koopky CQB/Clear")]
 	protected float m_fKK_ClearArrivalRadius;
 
-	[Attribute("8", UIWidgets.EditBox, "Distance at which seeing a point counts as visited (m)", category: "Koopky CQB/Clear")]
+	[Attribute("8", UIWidgets.EditBox, "Clear seen distance (m)", category: "Koopky CQB/Clear")]
 	protected float m_fKK_SightVisitRange;
 
-	[Attribute("0.5", UIWidgets.EditBox, "Height above a clear point the sight trace aims at (m)", category: "Koopky CQB/Clear")]
+	[Attribute("0.5", UIWidgets.EditBox, "Clear sight height (m)", category: "Koopky CQB/Clear")]
 	protected float m_fKK_SightAimHeight;
 
-	[Attribute("0.25", UIWidgets.EditBox, "Time before a blocked line of sight to the same point is traced again (s)", category: "Koopky CQB/Clear")]
+	[Attribute("0.25", UIWidgets.EditBox, "Clear seen retry (s)", category: "Koopky CQB/Clear")]
 	protected float m_fKK_SightRetry;
 
-	[Attribute("1", UIWidgets.CheckBox, "Leave a clear point as soon as the sight check marks it done", category: "Koopky CQB/Clear")]
+	[Attribute("1", UIWidgets.CheckBox, "Stop once the point is seen", category: "Koopky CQB/Clear")]
 	protected bool m_bKK_StopWhenSeen;
 
-	[Attribute("45", UIWidgets.EditBox, "Movement timeout (s)", category: "Koopky CQB/Clear")]
+	[Attribute("45", UIWidgets.EditBox, "Clear movement timeout (s)", category: "Koopky CQB/Clear")]
 	protected float m_fKK_ClearMovementTimeout;
 
-	[Attribute("3", UIWidgets.EditBox, "Fail if standing still with no progress this long (s)", category: "Koopky CQB/Clear")]
+	[Attribute("3", UIWidgets.EditBox, "Clear no-progress timeout (s)", category: "Koopky CQB/Clear")]
 	protected float m_fKK_ClearStuckTimeout;
 
-	[Attribute("1", UIWidgets.EditBox, "Attempts before a target is unreachable", category: "Koopky CQB/Clear")]
+	[Attribute("1", UIWidgets.EditBox, "Clear retries", category: "Koopky CQB/Clear")]
 	protected int m_iKK_ClearMaximumRetries;
 
-	[Attribute("1", UIWidgets.EditBox, "Times to retry held nodes after the rest are done", category: "Koopky CQB/Clear")]
+	[Attribute("1", UIWidgets.EditBox, "Clear defer retries", category: "Koopky CQB/Clear")]
 	protected int m_iKK_ClearDeferRetries;
 
-	[Attribute("1", UIWidgets.CheckBox, "If one node in a room is unreachable, fail the rest of that room", category: "Koopky CQB/Clear")]
+	[Attribute("1", UIWidgets.CheckBox, "Clear fails the rest of the room", category: "Koopky CQB/Clear")]
 	protected bool m_bKK_ClearFailCluster;
 
-	[Attribute("75", UIWidgets.EditBox, "Building search radius (m)", category: "Koopky CQB/Garrison")]
+	[Attribute("75", UIWidgets.EditBox, "Garrison building search radius (m)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_GarrisonSearchRadius;
 
-	[Attribute("2.5", UIWidgets.EditBox, "Distance considered arrived (m)", category: "Koopky CQB/Garrison")]
+	[Attribute("2.5", UIWidgets.EditBox, "Garrison arrival distance (m)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_GarrisonArrivalRadius;
 
-	[Attribute("5", UIWidgets.EditBox, "Allowed combat reposition radius (m)", category: "Koopky CQB/Garrison")]
+	[Attribute("5", UIWidgets.EditBox, "Garrison hold radius (m)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_HoldRadius;
 
-	[Attribute("1", UIWidgets.EditBox, "Hold radius for a placed window, door, or post (m)", category: "Koopky CQB/Garrison")]
+	[Attribute("1", UIWidgets.EditBox, "Placed waypoint hold radius (m)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_AuthoredHoldRadius;
 
-	[Attribute("3", UIWidgets.EditBox, "Time between hold corrections (s)", category: "Koopky CQB/Garrison")]
+	[Attribute("3", UIWidgets.EditBox, "Garrison pull-back interval (s)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_ReassignmentInterval;
 
-	[Attribute("20", UIWidgets.EditBox, "Minimum time at a post before rotating (s)", category: "Koopky CQB/Garrison")]
+	[Attribute("20", UIWidgets.EditBox, "Garrison rotate minimum (s)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_RotateIntervalMin;
 
-	[Attribute("60", UIWidgets.EditBox, "Maximum time at a post before rotating (s)", category: "Koopky CQB/Garrison")]
+	[Attribute("60", UIWidgets.EditBox, "Garrison rotate maximum (s)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_RotateIntervalMax;
 
-	[Attribute("1", UIWidgets.CheckBox, "Rotate to another post even while in combat", category: "Koopky CQB/Garrison")]
+	[Attribute("1", UIWidgets.CheckBox, "Rotate during combat", category: "Koopky CQB/Garrison")]
 	protected bool m_bKK_RotateDuringCombat;
 
-	[Attribute("45", UIWidgets.EditBox, "Movement timeout (s)", category: "Koopky CQB/Garrison")]
+	[Attribute("45", UIWidgets.EditBox, "Garrison movement timeout (s)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_GarrisonMovementTimeout;
 
-	[Attribute("3", UIWidgets.EditBox, "Fail if standing still with no progress this long (s)", category: "Koopky CQB/Garrison")]
+	[Attribute("3", UIWidgets.EditBox, "Garrison no-progress timeout (s)", category: "Koopky CQB/Garrison")]
 	protected float m_fKK_GarrisonStuckTimeout;
 
-	[Attribute("1", UIWidgets.EditBox, "Attempts before a hold is unreachable", category: "Koopky CQB/Garrison")]
+	[Attribute("1", UIWidgets.EditBox, "Garrison retries", category: "Koopky CQB/Garrison")]
 	protected int m_iKK_GarrisonMaximumRetries;
 
-	[Attribute("1", UIWidgets.CheckBox, "If one node in a room is unreachable, fail the rest of that room", category: "Koopky CQB/Garrison")]
+	[Attribute("1", UIWidgets.CheckBox, "Garrison fails the rest of the room", category: "Koopky CQB/Garrison")]
 	protected bool m_bKK_GarrisonFailCluster;
 
-	[Attribute("0", UIWidgets.CheckBox, "Mark doors and windows and prefer those posts.", category: "Koopky CQB/Garrison")]
+	[Attribute("0", UIWidgets.CheckBox, "Hold doors and windows", category: "Koopky CQB/Garrison")]
 	protected bool m_bKK_ClassifyOpenings;
 
-	[Attribute("12", UIWidgets.EditBox, "Distance between attack pair lanes (m)", category: "Koopky CQB/Attack")]
+	[Attribute("12", UIWidgets.EditBox, "Attack lane spacing (m)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackLaneOffset;
 
-	[Attribute("20", UIWidgets.EditBox, "Distance of one attack step (m)", category: "Koopky CQB/Attack")]
+	[Attribute("20", UIWidgets.EditBox, "Attack step length (m)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackStepLength;
 
-	[Attribute("40", UIWidgets.EditBox, "How far a pair that is not engaging may get ahead of a pair that is, along the push (m). A value shorter than one step is raised to one step, so a bound can finish.", category: "Koopky CQB/Attack")]
+	[Attribute("40", UIWidgets.EditBox, "Attack pair gap (m). A value shorter than one step is raised to one step so a bound can finish.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackPairGap;
 
-	[Attribute("2", UIWidgets.EditBox, "Seconds a pair waits after it stops engaging before it moves again. 0 moves as soon as the fight ends.", category: "Koopky CQB/Attack")]
+	[Attribute("2", UIWidgets.EditBox, "Attack pair resume (s). 0 moves as soon as the fight ends.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackPairResume;
 
-	[Attribute("2", UIWidgets.EditBox, "Seconds a pair holds after a step. Advance scans. Take cover lets the normal attack shoot. One pair and several pairs use the same pause. 0 goes straight on.", category: "Koopky CQB/Attack")]
+	[Attribute("2", UIWidgets.EditBox, "Attack pause (s). 0 goes straight on.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackPause;
 
-	[Attribute("2", UIWidgets.EditBox, "Take cover: seconds after one fighter in the moving pair has stopped before the holding pair bounds, if the others have not arrived. Men who are down are not counted. 0 waits until every fighter who can still fight has arrived.", category: "Koopky CQB/Attack")]
+	[Attribute("2", UIWidgets.EditBox, "Cover handoff (s). 0 waits until every fighter who can still fight has arrived.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverHandoff;
 
-	[Attribute("1", UIWidgets.CheckBox, "Allow AI on attack waypoints to engage more quickly than what vanilla AI allows by skipping enemy confirmation stage when a target is first spotted.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Attack engage. Soldiers aim and fire at a man perception has noticed, without waiting to confirm him.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngage;
 
-	[Attribute("1", UIWidgets.CheckBox, "If enabled, a nearby man leaves an attack push to treat a teammate who is down or cannot treat himself. They take heal cover together, wait for each other, and treat once they meet. The cover run can fight through. Everyone else keeps moving. With another waypoint queued, the squad waits at the point until those men catch up and the squad has treated what it can.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Attack medic. A nearby man leaves the push to treat a teammate who is down or cannot treat himself.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackMedic;
 
-	[Attribute("0", UIWidgets.ComboBox, "Off draws nothing. Basic is the pace, the pair, and why his feet are doing what they are doing. Verbose adds the step distance, speed, how long he has stood, and the locks that can hold him after a fight.", "", ParamEnumArray.FromEnum(KK_EAttackDebug), category: "Koopky CQB/Attack")]
+	[Attribute("0", UIWidgets.ComboBox, "Attack debug. Off draws nothing. Basic shows pace, pair, and why the soldier is moving or holding. Verbose adds step distance, speed, stand time, and post-fight locks.", "", ParamEnumArray.FromEnum(KK_EAttackDebug), category: "Koopky CQB/Debug")]
 	protected KK_EAttackDebug m_eKK_AttackDebug;
 
-	[Attribute("2", UIWidgets.EditBox, "Upon first contact with an enemy, engaging unit will stop to engage the target for this many seconds before handing off the movement to base AI.", category: "Koopky CQB/Attack")]
+	[Attribute("2", UIWidgets.EditBox, "Attack engage initial duration (s)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackEngageInitial;
 
-	[Attribute("6", UIWidgets.EditBox, "Number of seconds that must pass before repeat engagement kicks in.", category: "Koopky CQB/Attack")]
+	[Attribute("6", UIWidgets.EditBox, "Attack engage interval (s)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackEngageInterval;
 
-	[Attribute("2", UIWidgets.EditBox, "Seconds the engaging unit will stop to engage the target before handing off the movement to base AI.", category: "Koopky CQB/Attack")]
+	[Attribute("2", UIWidgets.EditBox, "Attack engage repeat duration (s)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackEngageRepeat;
 
-	[Attribute("9", UIWidgets.EditBox, "Meters. An enemy this close stops a cover sprint and the advance, and the soldier plants to shoot. 0 never stops for range.", category: "Koopky CQB/Attack")]
+	[Attribute("9", UIWidgets.EditBox, "Attack close range (m). 0 never stops for range.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackCloseRange;
 
-	[Attribute("6", UIWidgets.EditBox, "Seconds after leaving cover on lost contact where re-acquiring contact plants and shoots first instead of immediately sprinting back to cover. 0 always sprints to cover.", category: "Koopky CQB/Attack")]
+	[Attribute("6", UIWidgets.EditBox, "Cover recontact shoot (s). 0 always sprints to cover.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverRecontactShoot;
 
-	[Attribute("1.2", UIWidgets.EditBox, "Seconds the designated man in a pair shoots in the open after contact before he runs for cover. 0 sends him to cover immediately.", category: "Koopky CQB/Attack")]
+	[Attribute("1.2", UIWidgets.EditBox, "Return fire (s). 0 sends him to cover immediately.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_ReturnFire;
 
-	[Attribute("2.75", UIWidgets.EditBox, "Meters from the cover spot where the soldier drops out of sprint to raise his rifle and can settle into cover.", category: "Koopky CQB/Attack")]
+	[Attribute("2.75", UIWidgets.EditBox, "Cover stick distance (m)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverStick;
 
-	[Attribute("60", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, when the nearest known enemy is at least this far away, the soldier sprints to cover. 0 disables dynamic combat speed.", category: "Koopky CQB/Attack")]
+	[Attribute("60", UIWidgets.EditBox, "Attack combat sprint range (m). 0 turns off dynamic combat speed.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackSprintRange;
 
-	[Attribute("20", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, when the nearest known enemy is within this range (outside close range), the soldier walks with weapon raised. Between this and sprint range, he jogs with weapon raised. 0 disables walking.", category: "Koopky CQB/Attack")]
+	[Attribute("20", UIWidgets.EditBox, "Attack combat walk range (m). 0 turns off walking.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackWalkRange;
 
-	[Attribute("5", UIWidgets.EditBox, "Meters. During combat on an attack waypoint, if no solid cover is within this radius and the soldier is still moving to his destination, he sprints regardless of enemy distance. 0 disables open-ground sprint.", category: "Koopky CQB/Attack")]
+	[Attribute("5", UIWidgets.EditBox, "Attack open-ground sprint radius (m). 0 turns off open-ground sprint.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackOpenCoverRadius;
 
-	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - heard shot. Fire at a man he heard shoot, or at the place the shot came from, when he cannot see the shooter.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Engage on heard shot", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageHeardShot;
 
-	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - suspected. Fire at a contact that is not yet confirmed: an enemy or detection he is not sure of.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Engage on suspected contact", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageSuspected;
 
-	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - threatening. Fire at an unknown shape that is shooting or just was. A quiet unknown shape is ignored either way.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Engage on threatening shape", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageThreatening;
 
-	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - hit me. A hidden man can still be shot when one of his bullets has already hit this soldier.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Engage when hit", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageReturnHit;
 
-	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - hit squadmate. A hidden man can still be shot when one of his bullets has already hit a squadmate near this soldier.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Engage when squadmate hit", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageHitMate;
 
-	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - shot impact. A hidden man can still be shot when one of his rounds strikes within the impact radius of this soldier.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Engage on shot impact", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageShotImpact;
 
-	[Attribute("1", UIWidgets.CheckBox, "Attack engage - trigger - heard path. A hidden man can still be shot when one of five rays from the muzzle of a shot he was heard firing reaches this soldier.", category: "Koopky CQB/Attack")]
+	[Attribute("1", UIWidgets.CheckBox, "Engage on heard path", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackEngageHeardPath;
 
-	[Attribute("8", UIWidgets.EditBox, "Seconds an attack soldier keeps firing at a place he heard a shot and cannot see. Another shot starts the time over. 0 forgets the shot immediately.", category: "Koopky CQB/Attack")]
+	[Attribute("8", UIWidgets.EditBox, "Heard shot memory (s). 0 forgets the shot immediately.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_HeardShot;
 
-	[Attribute("8", UIWidgets.EditBox, "Distance to the point that finishes an attack (m)", category: "Koopky CQB/Attack")]
+	[Attribute("8", UIWidgets.EditBox, "Attack finish distance (m)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackArrivalRadius;
 
-	[Attribute("40", UIWidgets.EditBox, "Distance from the point before a soldier is walked back into cover (m)", category: "Koopky CQB/Attack")]
+	[Attribute("40", UIWidgets.EditBox, "Take cover return distance (m)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_TakeCoverReturn;
 
-	[Attribute("12", UIWidgets.EditBox, "Take cover: seconds a soldier stays in one cover at the point before he moves to the next. 0 stays in the first cover.", category: "Koopky CQB/Attack")]
+	[Attribute("12", UIWidgets.EditBox, "Cover rotate (s). 0 stays in the first cover.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverRotate;
 
-	[Attribute("25", UIWidgets.EditBox, "Take cover: how far from the point a soldier looks for cover (m). He runs to that spot, including a man who gets there before the others.", category: "Koopky CQB/Attack")]
+	[Attribute("25", UIWidgets.EditBox, "Cover radius (m)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverRadius;
 
-	[Attribute("6", UIWidgets.EditBox, "Take cover: how far a soldier must move from the cover he leaves when he rotates (m). 0 lets him pick the same spot again.", category: "Koopky CQB/Attack")]
+	[Attribute("6", UIWidgets.EditBox, "Cover rotate gap (m). 0 lets him pick the same spot again.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_CoverRotateGap;
 
-	[Attribute("0", UIWidgets.ComboBox, "Situation: in weak cover he looks for a better building or tall object nearby, including off to the side. The waypoint does not steer that choice. Destination: he takes that better spot only when it is closer to the waypoint. A better building behind him is ignored.", "", ParamEnumArray.FromEnum(KK_ECoverSeek), category: "Koopky CQB/Attack")]
+	[Attribute("0", UIWidgets.ComboBox, "Prefer cover toward the waypoint. Situation takes the nearest better cover. Destination takes a better spot only when it is closer to the waypoint.", "", ParamEnumArray.FromEnum(KK_ECoverSeek), category: "Koopky CQB/Attack")]
 	protected KK_ECoverSeek m_eKK_CoverSeek;
 
-	[Attribute("0", UIWidgets.CheckBox, "On contact, pairs that are not engaging fan out and step toward the known enemy, from cover to cover. Pairs that are engaging stay and fight. Off keeps the push on the waypoint line.", category: "Koopky CQB/Attack")]
+	[Attribute("0", UIWidgets.CheckBox, "Attack contact maneuver. Pairs that are not engaging fan out toward the known enemy. Off, the push stays on the waypoint line.", category: "Koopky CQB/Attack")]
 	protected bool m_bKK_AttackContactManeuver;
 
-	[Attribute("18", UIWidgets.EditBox, "Contact maneuver: how far each pair spreads from the push (m). A pair already wider than this keeps its lane.", category: "Koopky CQB/Attack")]
+	[Attribute("18", UIWidgets.EditBox, "Attack contact flank (m)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackContactFlank;
 
-	[Attribute("40", UIWidgets.EditBox, "Contact maneuver: how far the squad may leave the push line to reach the enemy (m).", category: "Koopky CQB/Attack")]
+	[Attribute("40", UIWidgets.EditBox, "Attack contact leash (m)", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackContactLeash;
 
-	[Attribute("8", UIWidgets.EditBox, "Contact maneuver: seconds the squad keeps steering on the last place an enemy was known after sight is lost. 0 steers only while someone can see him.", category: "Koopky CQB/Attack")]
+	[Attribute("8", UIWidgets.EditBox, "Attack contact memory (s). 0 uses only a man someone can see now.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackContactMemory;
 
-	[Attribute("6", UIWidgets.EditBox, "Contact maneuver: how far apart two men must take cover (m). 0 lets them share a spot.", category: "Koopky CQB/Attack")]
+	[Attribute("6", UIWidgets.EditBox, "Attack contact spread (m). 0 lets two soldiers share a spot.", category: "Koopky CQB/Attack")]
 	protected float m_fKK_AttackContactSpread;
 
-	[Attribute("1", UIWidgets.CheckBox, "While clearing, garrisoning, or on an attack waypoint, suppression does not slow recognition and the first shot does not wait. An attack recognizes much faster than alerted for the whole order, and its first shot does not wait.", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.CheckBox, "Stay sharp under fire", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_SharpCombat;
 
-	[Attribute("1", UIWidgets.CheckBox, "While clearing or garrisoning, shoot the nearest enemy he can see instead of staying on one target", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.CheckBox, "Custom CQB AI", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_RoomCombat;
 
-	[Attribute("50", UIWidgets.EditBox, "Meters within which a clearing or garrison soldier plants and the room gun shoots. On a garrison, past this the normal attack aims and fires, and snap aim stays off. A clear ignores anyone past this. Attack waypoints are not affected. 0 does not plant or shoot on sight.", category: "Koopky CQB/Combat")]
+	[Attribute("50", UIWidgets.EditBox, "CQB range (m). 0 does not plant or shoot on sight.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_RoomCombatRange;
 
-	[Attribute("150", UIWidgets.EditBox, "Milliseconds from a clear sight to the shot, while clearing or garrisoning. 0 fires on the next check. From 0 to 2000.", category: "Koopky CQB/Combat")]
+	[Attribute("150", UIWidgets.EditBox, "Shot delay (ms). 0 fires on the next check.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_ShotDelay;
 
-	[Attribute("1", UIWidgets.CheckBox, "Shot delay scales by skill. A noob waits four times the delay, a rookie twice, a veteran half, an expert a quarter, and a cylon does not wait. Off uses the delay for every skill.", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.CheckBox, "Shot delay by skill", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_ShotDelaySkill;
 
-	[Attribute("0", UIWidgets.CheckBox, "After a clear ray, he still has to pick the man out. He sees him when the man is lit enough for how concealed he is. Crouching, lying down, holding still, and foliage raise that. Moving lowers it. The ray length does not change. Off, a clear ray is enough.", category: "Koopky CQB/Combat")]
+	[Attribute("0", UIWidgets.CheckBox, "Sight conditions. After a clear ray, the soldier still has to pick the man out by light and concealment.", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_SightConditions;
 
-	[Attribute("0", UIWidgets.CheckBox, "Experimental. While he is aiming at a man, snap his heading and weapon aim onto that point instead of turning at the normal rate.", category: "Koopky CQB/Combat")]
+	[Attribute("0", UIWidgets.CheckBox, "Snap aim [Experimental]", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_SnapAim;
 
-	[Attribute("1", UIWidgets.CheckBox, "Snap aim scatters around the aim point by skill, distance, weapon, and light. Off puts the snap on the point itself.", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.CheckBox, "Snap aim error", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_SnapAimError;
 
-	[Attribute("0", UIWidgets.ComboBox, "Where the rifle aims. Chest, then head uses the upper chest, and the head when the chest is behind cover. Head, then chest does the reverse. Chest and Head stay on that point. Random picks one of those two for each man, keeps it, and uses the other when that point is behind cover.", "", ParamEnumArray.FromEnum(KK_EAimMode))]
+	[Attribute("0", UIWidgets.ComboBox, "Aim point", "", ParamEnumArray.FromEnum(KK_EAimMode), category: "Koopky CQB/Combat")]
 	protected KK_EAimMode m_eKK_AimMode;
 
-	[Attribute("1", UIWidgets.EditBox, "Seconds he keeps shooting a man who has taken none of his damage. Then he moves. 0 moves as soon as he starts the shot.", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.EditBox, "Unanswered fire time (s). 0 moves as soon as he starts the shot.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_BarrelStuck;
 
-	[Attribute("2", UIWidgets.EditBox, "Seconds he keeps moving after a stretch with no damage on the man before he will plant and shoot from the next spot.", category: "Koopky CQB/Combat")]
+	[Attribute("2", UIWidgets.EditBox, "Relocate after unanswered fire (s)", category: "Koopky CQB/Combat")]
 	protected float m_fKK_BarrelCool;
 
-	[Attribute("2", UIWidgets.EditBox, "Seconds the rifle stays on the last place a man was seen after the sight line breaks, while clearing or garrisoning. 0 looks back along the route immediately.", category: "Koopky CQB/Combat")]
+	[Attribute("2", UIWidgets.EditBox, "Lost contact look (s). 0 looks back along the route immediately.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_LostContactLook;
 
-	[Attribute("75", UIWidgets.EditBox, "How often a clearing or garrison soldier inside a building checks for a shot (ms). 50 to 100.", category: "Koopky CQB/Combat")]
+	[Attribute("75", UIWidgets.EditBox, "Shot check interval (ms)", category: "Koopky CQB/Combat")]
 	protected float m_fKK_ShotInterval;
 
-	[Attribute("2", UIWidgets.EditBox, "Soldiers checked for a shot in one frame. 0 checks everyone who is due, which is the old single wake.", category: "Koopky CQB/Combat")]
+	[Attribute("2", UIWidgets.EditBox, "Shot men per frame. 0 checks everyone who is due.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_ShotMenPerTick;
 
-	[Attribute("30", UIWidgets.EditBox, "Top off once the loaded magazine is under this percent, after the enemy has stayed out of sight. An empty gun still reloads immediately.", category: "Koopky CQB/Combat")]
+	[Attribute("30", UIWidgets.EditBox, "Top off below (%). 0 skips the early top-off. An empty gun still reloads immediately.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_ReloadRemainder;
 
-	[Attribute("8", UIWidgets.EditBox, "Seconds the enemy must stay out of sight before a partial magazine is topped off. An empty gun still reloads immediately. 0 tops off as soon as sight is lost.", category: "Koopky CQB/Combat")]
+	[Attribute("8", UIWidgets.EditBox, "Reload after lost sight (s). 0 tops off as soon as sight is lost.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_OutOfSight;
 
-	[Attribute("8", UIWidgets.EditBox, "Seconds a soldier on a clear, garrison, or attack keeps fighting after a hit before he tries to heal. Another hit starts the wait over. 0 lets him heal at once. A man who is down still gets a medic immediately.", category: "Koopky CQB/Combat")]
+	[Attribute("8", UIWidgets.EditBox, "Heal after hit (s). 0 lets him heal at once.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_HealAfterHit;
 
-	[Attribute("0", UIWidgets.EditBox, "In combat, bandage or use morphine once blood is at or below this percent remaining, or the wound is already serious. 0 uses the game's own blood-loss line. Out of combat he still treats a light wound at once. 100 treats any blood loss in combat.", category: "Koopky CQB/Combat")]
+	[Attribute("0", UIWidgets.EditBox, "Combat heal blood (% remaining). 0 uses the game's own blood-loss line.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_CombatHealBlood;
 
-	[Attribute("1", UIWidgets.CheckBox, "Under threat, start the reload and run to the cluster node farthest from the threat. He still goes if the way there crosses the threat. A squadmate or a short step is used when the building has no node. Off reloads in place.", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.CheckBox, "Run while reloading", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_ReloadCover;
 
-	[Attribute("0", UIWidgets.CheckBox, "Experimental. With Run while reloading on, an empty gun with the target still visible sprints to the hidden node farthest from the threat, then reloads. Off starts the reload immediately and runs to that node.", category: "Koopky CQB/Combat")]
+	[Attribute("0", UIWidgets.CheckBox, "Sprint to cover [Experimental]", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_ReloadSprint;
 
-	[Attribute("1", UIWidgets.CheckBox, "When the primary has no rounds and no magazine, switch to another loaded gun and keep the order. When no gun has ammo, leave the order until gun ammo has been back for the return delay. Grenades do not count. Off keeps him on the order with the rifle down.", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.CheckBox, "Sidearm, then release", category: "Koopky CQB/Combat")]
 	protected bool m_bKK_SidearmThenRelease;
 
-	[Attribute("10", UIWidgets.EditBox, "Seconds to leave a soldier on the normal AI after gun ammo returns, so a rearm can keep handing him magazines. 0 puts him back on the next check. The clear or garrison has to still be active.", category: "Koopky CQB/Combat")]
+	[Attribute("10", UIWidgets.EditBox, "Return after rearm (s). 0 puts him back on the next check.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_RearmReturn;
 
-	[Attribute("1", UIWidgets.EditBox, "Recognition speed while clearing, garrisoning, or attacking (×). 1 is normal.", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.EditBox, "Recognition speed. 1 is normal.", category: "Koopky CQB/Combat")]
 	protected float m_fKK_PerceptionFactor;
 
-	[Attribute("1", UIWidgets.CheckBox, "Open a closed door ahead. Step back only when it swings outward", category: "Koopky CQB/Combat")]
+	[Attribute("1", UIWidgets.CheckBox, "Open doors ahead", category: "Koopky CQB/Movement")]
 	protected bool m_bKK_OpenDoors;
 
-	[Attribute("0", UIWidgets.ComboBox, "AI navigation improvements", "Off leaves movement alone. Make Way yields. Pass-through drops character collision only while blocked.", ParamEnumArray.FromEnum(KK_ENavMode))]
+	[Attribute("0", UIWidgets.ComboBox, "AI navigation improvements", "Off keeps normal collision. Make Way asks the person in front to step aside. Pass-through ignores character collision until he has walked clear.", ParamEnumArray.FromEnum(KK_ENavMode), category: "Koopky CQB/Movement")]
 	protected KK_ENavMode m_eKK_NavMode;
 
-	[Attribute("0", UIWidgets.CheckBox, "While clearing or garrisoning, squad members pass through other characters. Doors stay solid", category: "Koopky CQB/Combat")]
+	[Attribute("0", UIWidgets.CheckBox, "Pass through characters", category: "Koopky CQB/Movement")]
 	protected bool m_bKK_IgnoreSquadCollision;
 
-	[Attribute("2", UIWidgets.EditBox, "How far ahead a door is searched (m)", category: "Koopky CQB/Combat")]
+	[Attribute("2", UIWidgets.EditBox, "Door search reach (m)", category: "Koopky CQB/Movement")]
 	protected float m_fKK_DoorReach;
 
-	[Attribute("0.2", UIWidgets.EditBox, "Time before another door search (s)", category: "Koopky CQB/Combat")]
+	[Attribute("0.2", UIWidgets.EditBox, "Door search interval (s)", category: "Koopky CQB/Movement")]
 	protected float m_fKK_DoorSearchInterval;
 
-	[Attribute("0.4", UIWidgets.EditBox, "Distance moved before another door search (m)", category: "Koopky CQB/Combat")]
+	[Attribute("0.4", UIWidgets.EditBox, "Door search distance (m)", category: "Koopky CQB/Movement")]
 	protected float m_fKK_DoorSearchDistance;
 
-	[Attribute("0", UIWidgets.CheckBox, "Draw interior points for the latest clear or garrison order", category: "Koopky CQB/Debug")]
+	[Attribute("0", UIWidgets.CheckBox, "Draw interior points", category: "Koopky CQB/Debug")]
 	protected bool m_bKK_DebugDraw;
 
-	[Attribute("0", UIWidgets.CheckBox, "Write KK log lines. Off skips those calls.", category: "Koopky CQB/Debug")]
+	[Attribute("0", UIWidgets.CheckBox, "Debug log", category: "Koopky CQB/Debug")]
 	protected bool m_bKK_DebugLog;
 
-	[Attribute("0", UIWidgets.CheckBox, "Once a second, log how long the CQB fight and snap aim took. Off skips those timings.", category: "Koopky CQB/Debug")]
+	[Attribute("0", UIWidgets.CheckBox, "Performance log", category: "Koopky CQB/Debug")]
 	protected bool m_bKK_PerformanceLog;
 
-	[Attribute("0", UIWidgets.CheckBox, "Show the waypoint authoring page on the commanding radial", category: "Koopky CQB/Debug")]
+	[Attribute("0", UIWidgets.CheckBox, "Waypoint radial", category: "Koopky CQB/Debug")]
 	protected bool m_bKK_WaypointAuthoring;
 
-	[Attribute("20", UIWidgets.EditBox, "Times to wait for navmesh tiles while locking a building", category: "Koopky CQB/Debug")]
+	[Attribute("20", UIWidgets.EditBox, "Sample attempts", category: "Koopky CQB/Debug")]
 	protected int m_iKK_SampleAttempts;
 
 	protected static const string KK_CONFIG_PATH = "$profile:KoopkyCQB/config.json";

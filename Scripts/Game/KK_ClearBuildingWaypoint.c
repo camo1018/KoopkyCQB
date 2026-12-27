@@ -4,43 +4,43 @@ class KK_ClearBuildingWaypointClass : SCR_AIWaypointClass
 
 class KK_ClearBuildingWaypoint : SCR_AIWaypoint
 {
-	[Attribute("75", UIWidgets.EditBox, "Building search radius")]
+	[Attribute("75", UIWidgets.EditBox, "Clear building search radius (m)")]
 	protected float m_fBuildingSearchRadius;
 
-	[Attribute("2.5", UIWidgets.EditBox, "Horizontal sample spacing")]
+	[Attribute("2.5", UIWidgets.EditBox, "Horizontal sample spacing (m)")]
 	protected float m_fHorizontalSpacing;
 	
-	[Attribute("1.0", UIWidgets.EditBox, "Vertical sample spacing")]
+	[Attribute("1.0", UIWidgets.EditBox, "Vertical sample spacing (m)")]
 	protected float m_fVerticalSpacing;
 
-	[Attribute("1.25", UIWidgets.EditBox, "Sample deduplication distance")]
+	[Attribute("1.25", UIWidgets.EditBox, "Merge nearby points (m)")]
 	protected float m_fDeduplicateDistance;
 
-	[Attribute("4", UIWidgets.EditBox, "Room-like cluster radius")]
+	[Attribute("4", UIWidgets.EditBox, "Room size (m)")]
 	protected float m_fClusterRadius;
 
-	[Attribute("3", UIWidgets.ComboBox, "How the squad splits up while clearing", "", ParamEnumArray.FromEnum(KK_EClearSpareMode))]
+	[Attribute("3", UIWidgets.ComboBox, "Clear squad split", "", ParamEnumArray.FromEnum(KK_EClearSpareMode))]
 	protected KK_EClearSpareMode m_eSpareMode;
 
-	[Attribute("1", UIWidgets.EditBox, "Distance considered visited")]
+	[Attribute("1", UIWidgets.EditBox, "Clear visited distance (m)")]
 	protected float m_fArrivalRadius;
 
-	[Attribute("45", UIWidgets.EditBox, "Movement timeout in seconds")]
+	[Attribute("45", UIWidgets.EditBox, "Clear movement timeout (s)")]
 	protected float m_fMovementTimeout;
 
-	[Attribute("3", UIWidgets.EditBox, "Fail if standing still with no progress this many seconds")]
+	[Attribute("3", UIWidgets.EditBox, "Clear no-progress timeout (s)")]
 	protected float m_fStuckTimeout;
 
-	[Attribute("1", UIWidgets.EditBox, "Attempts before target is unreachable")]
+	[Attribute("1", UIWidgets.EditBox, "Clear retries")]
 	protected int m_iMaximumRetries;
 
-	[Attribute("1", UIWidgets.EditBox, "Times to retry held nodes after the rest are done")]
+	[Attribute("1", UIWidgets.EditBox, "Clear defer retries")]
 	protected int m_iDeferRetries;
 
-	[Attribute("1", UIWidgets.CheckBox, "If one node in a floor cluster is unreachable, fail the rest of that cluster")]
+	[Attribute("1", UIWidgets.CheckBox, "Clear fails the rest of the room")]
 	protected bool m_bFailClusterOnUnreachable = true;
 
-	[Attribute("0", UIWidgets.CheckBox, "Draw interior debug points for this order")]
+	[Attribute("0", UIWidgets.CheckBox, "Draw interior points")]
 	protected bool m_bDebugDraw;
 
 	protected BaseBuilding m_OrderBuilding;

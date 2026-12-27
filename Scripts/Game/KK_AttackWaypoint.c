@@ -17,55 +17,55 @@ class KK_AttackWaypointClass : SCR_AIWaypointClass
 
 class KK_AttackWaypoint : SCR_AIWaypoint
 {
-	[Attribute("0", UIWidgets.ComboBox, "How the squad advances", "", ParamEnumArray.FromEnum(KK_EAttackPace))]
+	[Attribute("0", UIWidgets.ComboBox, "Attack pace", "", ParamEnumArray.FromEnum(KK_EAttackPace))]
 	protected KK_EAttackPace m_ePace;
 
-	[Attribute("20", UIWidgets.EditBox, "Distance of one bound (m)")]
+	[Attribute("20", UIWidgets.EditBox, "Attack step length (m)")]
 	protected float m_fStepLength;
 
-	[Attribute("40", UIWidgets.EditBox, "How far a pair that is not engaging may get ahead of a pair that is (m).")]
+	[Attribute("40", UIWidgets.EditBox, "Attack pair gap (m)")]
 	protected float m_fPairGap;
 
-	[Attribute("2", UIWidgets.EditBox, "Seconds a pair waits after it stops engaging before it moves again. 0 moves immediately.")]
+	[Attribute("2", UIWidgets.EditBox, "Attack pair resume (s). 0 moves as soon as the fight ends.")]
 	protected float m_fPairResume;
 
-	[Attribute("2", UIWidgets.EditBox, "Seconds to hold after a step. 0 goes straight on.")]
+	[Attribute("2", UIWidgets.EditBox, "Attack pause (s). 0 goes straight on.")]
 	protected float m_fPause;
 
-	[Attribute("2", UIWidgets.EditBox, "Seconds after one fighter has stopped before the next pair bounds, if the others have not arrived. 0 waits for every fighter.")]
+	[Attribute("2", UIWidgets.EditBox, "Cover handoff (s). 0 waits until every fighter who can still fight has arrived.")]
 	protected float m_fCoverHandoff;
 
-	[Attribute("12", UIWidgets.EditBox, "Distance between pair lanes (m)")]
+	[Attribute("12", UIWidgets.EditBox, "Attack lane spacing (m)")]
 	protected float m_fLaneOffset;
 
-	[Attribute("8", UIWidgets.EditBox, "Distance to the point that finishes the order (m)")]
+	[Attribute("8", UIWidgets.EditBox, "Attack finish distance (m)")]
 	protected float m_fArrivalRadius;
 
-	[Attribute("12", UIWidgets.EditBox, "Seconds in one cover at the point before moving to the next. 0 stays.")]
+	[Attribute("12", UIWidgets.EditBox, "Cover rotate (s). 0 stays in the first cover.")]
 	protected float m_fCoverRotate;
 
-	[Attribute("25", UIWidgets.EditBox, "How far from the point he looks for cover (m).")]
+	[Attribute("25", UIWidgets.EditBox, "Cover radius (m)")]
 	protected float m_fCoverRadius;
 
-	[Attribute("6", UIWidgets.EditBox, "How far he must move from the cover he leaves when he rotates (m). 0 lets him pick the same spot.")]
+	[Attribute("6", UIWidgets.EditBox, "Cover rotate gap (m). 0 lets him pick the same spot again.")]
 	protected float m_fCoverRotateGap;
 
-	[Attribute("0", UIWidgets.ComboBox, "Situation: in weak cover he looks for a better building or tall object nearby, including off to the side. The waypoint does not steer that choice. Destination: he takes that better spot only when it is closer to the waypoint. A better building behind him is ignored.", "", ParamEnumArray.FromEnum(KK_ECoverSeek))]
+	[Attribute("0", UIWidgets.ComboBox, "Prefer cover toward the waypoint. Situation takes the nearest better cover. Destination takes a better spot only when it is closer to the waypoint.", "", ParamEnumArray.FromEnum(KK_ECoverSeek))]
 	protected KK_ECoverSeek m_eCoverSeek;
 
-	[Attribute("0", UIWidgets.CheckBox, "On contact, free pairs fan out and step toward the known enemy, using cover. Engaging pairs stay and fight.")]
+	[Attribute("0", UIWidgets.CheckBox, "Attack contact maneuver")]
 	protected bool m_bContactManeuver;
 
-	[Attribute("18", UIWidgets.EditBox, "How far a contact maneuver spreads each pair from the push (m).")]
+	[Attribute("18", UIWidgets.EditBox, "Attack contact flank (m)")]
 	protected float m_fContactFlank;
 
-	[Attribute("40", UIWidgets.EditBox, "How far a contact maneuver may leave the push line (m).")]
+	[Attribute("40", UIWidgets.EditBox, "Attack contact leash (m)")]
 	protected float m_fContactLeash;
 
-	[Attribute("8", UIWidgets.EditBox, "Seconds a contact maneuver keeps the last place an enemy was known. 0 uses only a man he can see now.")]
+	[Attribute("8", UIWidgets.EditBox, "Attack contact memory (s). 0 uses only a man someone can see now.")]
 	protected float m_fContactMemory;
 
-	[Attribute("6", UIWidgets.EditBox, "How far apart contact cover must sit (m). 0 lets two men share a spot.")]
+	[Attribute("6", UIWidgets.EditBox, "Attack contact spread (m). 0 lets two soldiers share a spot.")]
 	protected float m_fContactSpread;
 
 	protected bool m_bReplaced;
